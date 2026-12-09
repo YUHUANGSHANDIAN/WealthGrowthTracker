@@ -331,7 +331,7 @@ export async function revertAlipayClassificationMigration(input: {
   const at = input.at ?? new Date().toISOString();
   const originals = new Map(input.state.events.map((event) => [event.id, event]));
   let state = input.state;
-  for (const eventId of record.appliedEventIds) {
+  for (const eventId of [...record.appliedEventIds].reverse()) {
     const original = originals.get(eventId);
     if (!original || original.kind === 'reversal') continue;
     const reversal = await createClassificationEvent({

@@ -29,7 +29,7 @@ describe('报告快照验证证据', () => {
       verificationEvidence: undefined,
       integrityStatus: 'needs-review' as const,
     };
-    const normalized = normalizeFinancialReport(legacy);
+    const normalized = normalizeFinancialReport(legacy, history, { issueEvidence: true });
     expect(normalized.integrityStatus).toBe('verified');
     expect(hasValidReportEvidence(normalized)).toBe(true);
   });
@@ -61,9 +61,36 @@ describe('报告快照验证证据', () => {
       verificationEvidence: undefined,
       integrityStatus: 'needs-review' as const,
     };
-    const normalized = normalizeFinancialReport(legacy, matchingHistory);
+    const normalized = normalizeFinancialReport(legacy, matchingHistory, { issueEvidence: true });
     expect(normalized.dataAsOf).toBe('2026-11-29');
     expect(normalized.integrityStatus).toBe('verified');
     expect(hasValidReportEvidence(normalized)).toBe(true);
+  });
+
+  it('已有证据与事实不一致时不得用新证据自动覆盖', () => {
+    const generated = generateReport(history, 'monthly', '2026-12-15', channels, '2026-12-15');
+    const changed = {
+      ...generated,
+      previousTotalAmount: 77,
+      integrityStatus: 'verified' as const,
+    };
+    const normalized = normalizeFinancialReport(changed, history, { issueEvidence: true });
+    expect(normalized.integrityStatus).toBe('needs-review');
+    expect(normalized.verificationEvidence).toEqual(generated.verificationEvidence);
+  });
+
+  it('多个历史快照总额相同但日期歧义时不推断 dataAsOf', () => {
+    const first = generateReport(history, 'monthly', '2026-12-15', channels, '2026-12-15');
+    const ambiguousHistory: HistoryPoint[] = [
+      { date: '2026-11-20', totalAmount: 100, channels },
+      { date: '2026-11-29', totalAmount: 100, channels },
+    ];
+    const legacy = {
+      ...first,
+      dataAsOf: undefined,
+      verificationEvidence: undefined,
+      integrityStatus: 'needs-review' as const,
+    };
+    expect(normalizeFinancialReport(legacy, ambiguousHistory, { issueEvidence: true }).dataAsOf).toBeUndefined();
   });
 });

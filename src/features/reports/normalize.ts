@@ -4,6 +4,7 @@ import { channelAmount, leafChannels } from '../../utils/channels';
 import { isoWeekOfYear, pad2, parseDateString } from '../../utils/date';
 import { canonicalWeeklyPeriod, resolveWeeklyIdentity } from '../../utils/isoWeek';
 import { round2 } from '../../utils/money';
+import { canonicalJson } from '../../utils/canonicalHash';
 import { buildReportVerificationEvidence, hasValidReportEvidence } from './evidence';
 
 /**
@@ -167,15 +168,24 @@ export function computeCompleteness(report: FinancialReport): ReportCompleteness
 function inferDataAsOf(report: FinancialReport, history: HistoryPoint[]): string | undefined {
   if (report.dataAsOf) return report.dataAsOf;
   if (!['normal', 'historical-backfill'].includes(report.generationSource ?? 'normal')) return undefined;
+  const generatedDate = (report.generatedAt ?? report.createdAt ?? report.endDate).slice(0, 10);
+  const cutoff = generatedDate < report.endDate ? generatedDate : report.endDate;
+  const expectedSnapshot = canonicalJson(report.channels ?? []);
   const candidates = history
-    .filter((point) => point.date <= report.endDate
+    .filter((point) => point.date <= cutoff
       && Number.isFinite(point.totalAmount)
-      && Math.abs(point.totalAmount - report.totalAmount) < 0.005)
-    .sort((a, b) => a.date.localeCompare(b.date));
-  return candidates[candidates.length - 1]?.date;
+      && Math.abs(point.totalAmount - report.totalAmount) < 0.005
+      && canonicalJson(point.channels ?? []) === expectedSnapshot)
+    .map((point) => point.date);
+  const uniqueDates = [...new Set(candidates)];
+  return uniqueDates.length === 1 ? uniqueDates[0] : undefined;
 }
 
-export function normalizeFinancialReport(report: FinancialReport, history: HistoryPoint[] = []): FinancialReport {
+export function normalizeFinancialReport(
+  report: FinancialReport,
+  history: HistoryPoint[] = [],
+  options: { issueEvidence?: boolean } = {},
+): FinancialReport {
   if ((report.reportSchemaVersion ?? 0) > REPORT_SCHEMA_VERSION ||
       (report.reportRendererVersion ?? 0) > REPORT_RENDERER_VERSION) {
     throw new Error('报告来自更新版本，当前版本只能保留原数据，不能迁移写入');
@@ -312,16 +322,19 @@ export function normalizeFinancialReport(report: FinancialReport, history: Histo
         : report.integrityStatus ?? ((report.generationSource ?? 'normal') === 'normal' ? 'needs-review' : 'reconstructed'),
     ...(compositionWarnings !== undefined ? { compositionWarnings } : {}),
   };
-  if (!hasValidReportEvidence(normalized)) {
+  if (!normalized.verificationEvidence && options.issueEvidence) {
     const evidence = buildReportVerificationEvidence(normalized);
     if (evidence) return { ...normalized, verificationEvidence: evidence, integrityStatus: 'verified' };
+  }
+  if (normalized.verificationEvidence && !hasValidReportEvidence(normalized)) {
+    return { ...normalized, integrityStatus: 'needs-review' };
   }
   return normalized;
 }
 
 /** 规范化报告数组（映射 normalizeFinancialReport）。 */
 export function normalizeFinancialReports(reports: FinancialReport[], history: HistoryPoint[] = []): FinancialReport[] {
-  return reports.map((r) => normalizeFinancialReport(r, history));
+  return reports.map((r) => normalizeFinancialReport(r, history, { issueEvidence: true }));
 }
 
 /** 修复别名（语义与 normalize 一致）。 */
@@ -336,6 +349,7 @@ export function needsReportNormalization(report: FinancialReport, history: Histo
     report.dataCompleteness === undefined ||
     (report.integrityStatus === 'needs-review'
       && !hasValidReportEvidence(report)
+      && report.verificationEvidence === undefined
       && buildReportVerificationEvidence(normalizeFinancialReport(report, history)) !== null)
   );
 }
@@ -349,7 +363,7 @@ export function normalizeAndReport(
   const normalized = reports.map((r) => {
     const needs = needsReportNormalization(r, history);
     if (needs) changed++;
-    return needs ? normalizeFinancialReport(r, history) : r;
+    return needs ? normalizeFinancialReport(r, history, { issueEvidence: true }) : r;
   });
   return { reports: normalized, changed };
 }
