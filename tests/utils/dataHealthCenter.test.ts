@@ -57,6 +57,17 @@ describe('数据健康中心', () => {
     ]);
     expect(issues.some((i) => i.domain === 'reports')).toBe(true);
   });
+
+  it('报告待核对状态进入统一健康扫描', () => {
+    const issues = checkReportHealth([{
+      id: 'r', reportType: 'weekly', startDate: '2026-10-05', endDate: '2026-10-11',
+      title: '待核报告', totalAmount: 1, changeAmount: 0, changePercentage: 0,
+      channelDetails: [], isArchived: false, createdAt: '', integrityStatus: 'needs-review',
+    }]);
+    expect(issues).toEqual(expect.arrayContaining([
+      expect.objectContaining({ domain: 'reports', entityId: 'r', title: '报告完整性待核对' }),
+    ]));
+  });
 });
 
 describe('Navigation', () => {

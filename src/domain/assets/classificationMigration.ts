@@ -108,27 +108,6 @@ export function buildAlipayClassificationMigrationPlan(input: {
   if (!alipay) blockers.push('未找到支付宝父渠道');
   if (!gold) blockers.push('未找到支付宝稳定渠道 alipay_gold');
 
-  if (applied?.status === 'applied') {
-    return {
-      id: ALIPAY_GOLD_CLASSIFICATION_MIGRATION_ID,
-      status: 'applied',
-      generatedAt: now,
-      changes: [],
-      pending: [],
-      blockers,
-      counts: { channelChanges: 0, productDescriptors: 0, holdingChanges: 0, pending: 0 },
-      invariant: {
-        totalBefore: totalAssets(input.channels),
-        totalAfter: totalAssets(input.channels),
-        totalDelta: 0,
-        channelAmountsStable: true,
-        historyCount: input.history.length,
-        reportCount: input.reports.length,
-        taskRevisionCount: input.planning.taskRevisions.length,
-      },
-    };
-  }
-
   if (gold) {
     const channelTarget: ClassificationTarget = { type: 'channel', id: 'alipay_gold' };
     const currentChannel = latestClassificationEvent(input.classifications, channelTarget)?.after ?? null;
@@ -202,7 +181,6 @@ export function buildAlipayClassificationMigrationPlan(input: {
     for (const holding of task.holdings) {
       if (holding.productType !== 'fund') continue;
       if (holding.parentChannelId !== 'alipay' && !/黄金/.test(holding.originalName)) continue;
-      if (duplicateHoldingIds.has(`${task.key}:${holding.id}`)) continue;
       const target: ClassificationTarget = { type: 'holding', id: holding.id, taskId: task.key };
       const current = latestClassificationEvent(input.classifications, target)?.after ?? beforeHoldingSnapshot(holding);
       let after: ClassificationSnapshot;
@@ -269,7 +247,7 @@ export function buildAlipayClassificationMigrationPlan(input: {
   const totalAfter = totalAssets(input.channels);
   return {
     id: ALIPAY_GOLD_CLASSIFICATION_MIGRATION_ID,
-    status: blockers.length ? 'blocked' : 'ready',
+    status: blockers.length ? 'blocked' : applied?.status === 'applied' && finalChanges.length === 0 ? 'applied' : 'ready',
     generatedAt: now,
     changes: finalChanges,
     pending: pending.sort((a, b) => `${a.taskId}:${a.holdingId}`.localeCompare(`${b.taskId}:${b.holdingId}`)),
@@ -327,6 +305,7 @@ export async function applyAlipayClassificationMigration(input: {
   }
   let state = input.state;
   for (const event of events) state = appendClassificationEvent(state, event);
+  const existing = input.state.migrations[ALIPAY_GOLD_CLASSIFICATION_MIGRATION_ID];
   return {
     ...state,
     migrations: {
@@ -337,7 +316,7 @@ export async function applyAlipayClassificationMigration(input: {
         appliedAt: classifiedAt,
         backupSha256: input.backupSha256.toLowerCase(),
         dryRunSha256,
-        appliedEventIds: events.map((event) => event.id),
+        appliedEventIds: [...new Set([...(existing?.appliedEventIds ?? []), ...events.map((event) => event.id)])],
       },
     },
   };

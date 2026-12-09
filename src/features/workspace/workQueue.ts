@@ -4,15 +4,9 @@ import type { MonthlyPlanningState } from '../../domain/portfolio/types';
 import type { HealthReviewRecord, WorkspaceDraftState } from '../../domain/workspace/types';
 import type { Route } from '../../store/navigationStore';
 import {
-  checkAchievementHealth,
-  checkClassificationHealth,
-  checkDataHealth,
-  checkGoalHealth,
-  checkLotteryHealth,
-  checkMonthlyHealth,
-  checkReportHealth,
   type DataIssue,
 } from '../../utils/dataHealth';
+import { scanAllHealth, type HealthScanInput } from '../../utils/healthScan';
 import { taskKindOf } from '../../domain/portfolio/session';
 
 export type WorkItemPriority = 'critical' | 'high' | 'normal';
@@ -46,25 +40,20 @@ export function collectVisibleIssues(input: {
   ledgerId: string;
   attachmentStatus?: Array<{ key: string; ok: boolean; reason?: string }>;
 }): DataIssue[] {
-  const base = checkDataHealth(input.channels, input.history);
-  const all = [
-    ...base.issues,
-    ...checkReportHealth(input.reports),
-    ...checkGoalHealth(input.goals, input.primaryGoalId),
-    ...checkAchievementHealth(input.levelAchievements),
-    ...checkLotteryHealth(input.lottery),
-    ...checkMonthlyHealth(input.monthlyPlanning, { attachmentStatus: input.attachmentStatus }),
-    ...checkClassificationHealth(input.channels, input.monthlyPlanning, input.assetClassification),
-  ];
+  const all = scanAllHealth(input as HealthScanInput);
   return all.filter((issue) => currentReview(issue, input.healthReviews, input.ledgerId)?.status !== 'resolved');
 }
 
 export function buildWorkQueue(input: Parameters<typeof collectVisibleIssues>[0] & {
   dataRevision: number;
   drafts: WorkspaceDraftState;
+  healthIssues?: DataIssue[];
 }): WorkItem[] {
   const items: WorkItem[] = [];
-  for (const issue of collectVisibleIssues(input)) {
+  const healthIssues = input.healthIssues
+    ? input.healthIssues.filter((issue) => currentReview(issue, input.healthReviews, input.ledgerId)?.status !== 'resolved')
+    : collectVisibleIssues(input);
+  for (const issue of healthIssues) {
     const review = currentReview(issue, input.healthReviews, input.ledgerId);
     const evidence = issue.evidenceRefs[0];
     const evidenceTask = evidence?.taskId
@@ -112,19 +101,6 @@ export function buildWorkQueue(input: Parameters<typeof collectVisibleIssues>[0]
         source: 'finance',
         route: { tab: 'monthly', financeTaskKind: taskKindOf(task), financeTaskId: task.key },
         actionLabel: '继续任务',
-      });
-    }
-  }
-  for (const report of input.reports) {
-    if (report.integrityStatus === 'needs-review') {
-      items.push({
-        id: `report:${report.id}:${report.revision ?? 1}`,
-        title: report.title,
-        description: '报告标记为需核对，仍需确认来源或冲突。',
-        priority: 'high',
-        source: 'report',
-        route: { tab: 'reports', reportId: report.id },
-        actionLabel: '查看报告',
       });
     }
   }

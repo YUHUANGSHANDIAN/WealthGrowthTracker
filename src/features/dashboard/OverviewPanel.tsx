@@ -10,6 +10,7 @@ import { addDays, todayString } from '../../utils/date';
 import { WealthHeroCard } from './WealthHeroCard';
 import { buildWorkQueue } from '../workspace/workQueue';
 import { taskKindOf } from '../../domain/portfolio/session';
+import { useWorkspaceHealthSnapshot } from '../workspace/useWorkspaceHealthSnapshot';
 
 export function OverviewPanel({ onOpenLevels }: { onOpenLevels: () => void }) {
   const channels = useAppStore((state) => state.channels);
@@ -28,6 +29,7 @@ export function OverviewPanel({ onOpenLevels }: { onOpenLevels: () => void }) {
   const hiddenModules = useAppStore((state) => state.workspaceViews.overviewHiddenModules);
   const setOverviewHiddenModules = useAppStore((state) => state.setOverviewHiddenModules);
   const navigate = useNavigationStore((state) => state.navigate);
+  const { issues: healthIssues } = useWorkspaceHealthSnapshot();
   const [showAllWork, setShowAllWork] = useState(false);
   const today = todayString();
   const points = useMemo(() => history.filter((point) => point.date <= today).sort((a, b) => a.date.localeCompare(b.date)), [history, today]);
@@ -39,7 +41,8 @@ export function OverviewPanel({ onOpenLevels }: { onOpenLevels: () => void }) {
   const workQueue = useMemo(() => buildWorkQueue({
     channels, history, reports, goals, primaryGoalId, levelAchievements, lottery,
     monthlyPlanning, assetClassification, healthReviews, ledgerId, drafts, dataRevision,
-  }), [assetClassification, channels, dataRevision, drafts, goals, healthReviews, history, ledgerId, levelAchievements, lottery, monthlyPlanning, primaryGoalId, reports]);
+    healthIssues,
+  }), [assetClassification, channels, dataRevision, drafts, goals, healthReviews, healthIssues, history, ledgerId, levelAchievements, lottery, monthlyPlanning, primaryGoalId, reports]);
   const visibleWork = showAllWork ? workQueue : workQueue.slice(0, 5);
   const latestReports = useMemo(() => [...reports].sort((a, b) => b.endDate.localeCompare(a.endDate)).slice(0, 3), [reports]);
   const financeTasks = useMemo(() => monthlyPlanning.sessions

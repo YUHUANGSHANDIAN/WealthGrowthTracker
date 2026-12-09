@@ -166,7 +166,32 @@ describe('资产分类领域', () => {
       classifications: emptyAssetClassificationState(), now: '2026-11-04T01:00:00.000Z',
     });
     expect(plan.pending.filter((item) => item.holdingId === 'h1' || item.holdingId === 'h2')).toHaveLength(2);
-    expect(plan.changes.some((change) => change.target.id === 'h1' || change.target.id === 'h2')).toBe(false);
+    expect(plan.changes.some((change) => change.target.id === 'h1')).toBe(true);
+    expect(plan.changes.some((change) => change.target.id === 'h2')).toBe(true);
+  });
+
+  it('历史迁移标记已应用但仍有缺失分类时允许增量补齐', () => {
+    const stale = {
+      ...emptyAssetClassificationState(),
+      migrations: {
+        'alipay-gold-classification-v1': {
+          id: 'alipay-gold-classification-v1' as const,
+          status: 'applied' as const,
+          appliedAt: '2026-11-04T01:10:00.000Z',
+          backupSha256: 'a'.repeat(64),
+          dryRunSha256: 'b'.repeat(64),
+          appliedEventIds: [],
+        },
+      },
+    };
+    const plan = buildAlipayClassificationMigrationPlan({
+      channels, history: [], reports: [],
+      planning: planningWith([holding('h1', '合成黄金ETF联接A', '000001')]),
+      classifications: stale,
+      now: '2026-11-04T02:00:00.000Z',
+    });
+    expect(plan.status).toBe('ready');
+    expect(plan.changes.length).toBeGreaterThan(0);
   });
 
   it('未来分类 schema 失败关闭', () => {
