@@ -5,10 +5,12 @@ import { createFinanceDraftSession } from '../../src/domain/portfolio/session';
 import { emptyMonthlyPlanningState } from '../../src/services/monthlyPlanning/storage';
 import {
   classifyFundHolding,
+  appendClassificationEvent,
   createClassificationEvent,
   emptyAssetClassificationState,
   parseAssetClassificationState,
   projectMonthlyPlanningClassification,
+  latestClassificationEvent,
   verifyAssetClassificationIntegrity,
 } from '../../src/domain/assets/classification';
 import { canonicalJson, sha256Text } from '../../src/utils/canonicalHash';
@@ -166,7 +168,66 @@ describe('资产分类领域', () => {
       classifications: emptyAssetClassificationState(), now: '2026-11-04T01:00:00.000Z',
     });
     expect(plan.pending.filter((item) => item.holdingId === 'h1' || item.holdingId === 'h2')).toHaveLength(2);
-    expect(plan.changes.some((change) => change.target.id === 'h1' || change.target.id === 'h2')).toBe(false);
+    expect(plan.changes.some((change) => change.target.id === 'h1')).toBe(true);
+    expect(plan.changes.some((change) => change.target.id === 'h2')).toBe(true);
+  });
+
+  it('历史迁移标记已应用但仍有缺失分类时允许增量补齐', () => {
+    const stale = {
+      ...emptyAssetClassificationState(),
+      migrations: {
+        'alipay-gold-classification-v1': {
+          id: 'alipay-gold-classification-v1' as const,
+          status: 'applied' as const,
+          appliedAt: '2026-11-04T01:10:00.000Z',
+          backupSha256: 'a'.repeat(64),
+          dryRunSha256: 'b'.repeat(64),
+          appliedEventIds: [],
+        },
+      },
+    };
+    const plan = buildAlipayClassificationMigrationPlan({
+      channels, history: [], reports: [],
+      planning: planningWith([holding('h1', '合成黄金ETF联接A', '000001')]),
+      classifications: stale,
+      now: '2026-11-04T02:00:00.000Z',
+    });
+    expect(plan.status).toBe('ready');
+    expect(plan.changes.length).toBeGreaterThan(0);
+  });
+
+  it('累计迁移回滚按逆应用顺序恢复最初快照', async () => {
+    const target = { type: 'holding' as const, id: 'h1', taskId: 'classification-test' };
+    const before = { productKind: 'fund-other' as const, exposureTags: [], amountBasis: 'holding-observation' as const };
+    const middle = { ...before, childChannelId: 'alipay_fund', exposureTags: ['gold'] };
+    const last = { ...middle, shareClass: 'A' as const };
+    const first = await createClassificationEvent({
+      kind: 'holding-reclassify', target, before, after: middle, source: 'user-confirmed',
+      evidenceIds: [], classifiedAt: '2026-11-04T01:00:00.000Z', reason: 'first',
+      migrationId: 'alipay-gold-classification-v1',
+    });
+    const second = await createClassificationEvent({
+      kind: 'holding-reclassify', target, before: middle, after: last, source: 'user-confirmed',
+      evidenceIds: [], classifiedAt: '2026-11-04T02:00:00.000Z', reason: 'second',
+      migrationId: 'alipay-gold-classification-v1',
+    });
+    let state = appendClassificationEvent(emptyAssetClassificationState(), first);
+    state = appendClassificationEvent(state, second);
+    state = {
+      ...state,
+      migrations: {
+        'alipay-gold-classification-v1': {
+          id: 'alipay-gold-classification-v1',
+          status: 'applied',
+          appliedAt: '2026-11-04T02:00:00.000Z',
+          backupSha256: 'a'.repeat(64),
+          dryRunSha256: 'b'.repeat(64),
+          appliedEventIds: [first.id, second.id],
+        },
+      },
+    };
+    const reverted = await revertAlipayClassificationMigration({ state, at: '2026-11-04T03:00:00.000Z' });
+    expect(latestClassificationEvent(reverted, target)?.after).toEqual(before);
   });
 
   it('未来分类 schema 失败关闭', () => {

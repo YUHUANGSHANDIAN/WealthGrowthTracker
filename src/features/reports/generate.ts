@@ -205,7 +205,7 @@ export function generateReport(
   }
 
   // 规范化：补 periodKey / completeness / schemaVersion（幂等）
-  return normalizeFinancialReport(report);
+  return normalizeFinancialReport(report, [], { issueEvidence: true });
 }
 
 /** 报表归档状态切换。 */

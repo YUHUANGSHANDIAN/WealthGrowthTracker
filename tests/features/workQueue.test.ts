@@ -60,4 +60,18 @@ describe('统一待办队列', () => {
     input.healthReviews = [{ ...review, status: 'resolved', resolution: 'not-applicable' }];
     expect(collectVisibleIssues(input)).toHaveLength(0);
   });
+
+  it('可直接复用共享健康扫描结果，避免首页再次计算规则', () => {
+    const { input, issue } = baseInput();
+    const queue = buildWorkQueue({
+      ...input,
+      healthIssues: [{
+        ...issue,
+        id: 'shared-health-issue',
+        title: '共享扫描问题',
+      }],
+    });
+    expect(queue).toHaveLength(1);
+    expect(queue[0]).toMatchObject({ id: 'health:shared-health-issue', title: '共享扫描问题' });
+  });
 });

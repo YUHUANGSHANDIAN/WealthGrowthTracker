@@ -900,7 +900,7 @@ export const useAppStore = create<AppState>()((rawSet, get) => {
       }
 
       // v1.2 → v1.3 迁移：财务报告规范化（补 periodKey/title/ISO week/wealthLevel/completeness）。
-      const reportMigration = migrateReportsV13(reports ?? []);
+      const reportMigration = migrateReportsV13(reports ?? [], history);
       const normalizedReports = reportMigration.reports;
       if (reportMigration.changed > 0) {
         migrationNote = migrationNote

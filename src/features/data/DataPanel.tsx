@@ -20,14 +20,13 @@ import {
 import { downloadCSV } from '../../components/charts/export';
 import { buildChannelsCsv, buildHistoryCsv } from '../../utils/dataCsv';
 import { domainLabel, type DataIssue, type HealthDomain } from '../../utils/dataHealth';
-import { scanAllHealth } from '../../utils/healthScan';
 import { taskKindOf } from '../../domain/portfolio/session';
 import { previewMerge } from '../../utils/mergeData';
 import { platformCapabilities } from '../../utils/platform';
 import { useNavigationStore } from '../../store/navigationStore';
 import { planBackfill, monthlyCoverageByYear } from '../reports/backfill';
 import { buildAnonymousDiagnostic } from '../../utils/anonymousDiagnostic';
-import { buildMaintenanceActions, type MaintenanceAction } from '../../utils/maintenance';
+import type { MaintenanceAction } from '../../utils/maintenance';
 import { saveBinaryFile, saveTextFile, backupFilename } from '../../services/export/download';
 import { AIActionButton } from '../ai/AIActionButton';
 import {
@@ -37,13 +36,14 @@ import {
   type ParsedFullBackup,
 } from '../../services/export/fullBackup';
 import { restoreAIConnectionMetadata } from '../../store/aiConnectionStore';
-import { bytesToBase64, verifyAttachments } from '../../services/monthlyPlanning/attachments';
+import { bytesToBase64 } from '../../services/monthlyPlanning/attachments';
 import { ClassificationMigrationCard } from './ClassificationMigrationCard';
 import { ChangePreviewPanel, PageHeader } from '../../components/ui/workspace';
 import { HealthAssistantDrawer } from './HealthAssistantDrawer';
 import { prepareHealthFix, type HealthFixProposal } from './issueFix';
 import { useHealthAssistantStore } from '../../store/healthAssistantStore';
 import { DATA_MAINTENANCE_TITLE, healthReviewBadge } from './dataMaintenance';
+import { useWorkspaceHealthSnapshot } from '../workspace/useWorkspaceHealthSnapshot';
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
@@ -93,7 +93,6 @@ export function DataPanel() {
   const [dataRootMode, setDataRootMode] = useState<'default' | 'custom'>('default');
   const [legacyDefaultRoot, setLegacyDefaultRoot] = useState(false);
   const [storageModalOpen, setStorageModalOpen] = useState(false);
-  const [attachmentStatus, setAttachmentStatus] = useState<Array<{ key: string; ok: boolean; reason?: string }>>([]);
   const [healthFix, setHealthFix] = useState<HealthFixProposal | null>(null);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantIssue, setAssistantIssue] = useState<DataIssue | null>(null);
@@ -101,20 +100,11 @@ export function DataPanel() {
   const coverageByYear = useMemo(() => monthlyCoverageByYear(reports, history), [reports, history]);
   const backfillPlan = useMemo(() => planBackfill(reports, history), [reports, history]);
 
-  const health = useMemo(() => {
-    const issues = scanAllHealth({
-      channels, history, reports, goals, primaryGoalId, levelAchievements, lottery,
-      monthlyPlanning, assetClassification, attachmentStatus,
-    });
-    return { issues, ok: issues.length === 0 };
-  }, [channels, history, reports, goals, primaryGoalId, levelAchievements, lottery, monthlyPlanning, assetClassification, attachmentStatus]);
-  const maintenanceActions = useMemo(() => buildMaintenanceActions({
-    reports,
-    history,
-    channels,
-    hasCustomStorage: dataRootMode === 'custom',
-    issues: health.issues,
-  }), [reports, history, channels, dataRootMode, health.issues]);
+  const {
+    issues: healthIssues,
+    maintenanceActions,
+    attachmentStatus,
+  } = useWorkspaceHealthSnapshot({ hasCustomStorage: dataRootMode === 'custom' });
   const sortedHistory = useMemo(() => [...history].sort((a, b) => (a.date < b.date ? -1 : 1)), [history]);
 
   useEffect(() => {
@@ -140,20 +130,6 @@ export function DataPanel() {
     })();
     return () => { active = false; };
   }, [isDesktop, pushToast]);
-
-  useEffect(() => {
-    let active = true;
-    const refs = monthlyPlanning.sessions.flatMap((task) =>
-      task.documents.map((document) => ({ key: document.relativePath, sha256: document.sha256 })));
-    if (!refs.length) {
-      setAttachmentStatus([]);
-      return () => { active = false; };
-    }
-    void verifyAttachments(refs).then((status) => {
-      if (active) setAttachmentStatus(status);
-    });
-    return () => { active = false; };
-  }, [monthlyPlanning.sessions]);
 
   async function refreshBackups() {
     const mgr = storageService.getDesktopManager();
@@ -470,7 +446,7 @@ export function DataPanel() {
       goals,
       levelAchievements,
       lottery,
-      healthIssueTypes: health.issues.map((i) => i.domain),
+      healthIssueTypes: healthIssues.map((i) => i.domain),
       platform: platformCapabilities().platform,
       storageBackend: adapterName,
       monthlySchemaVersion: monthlyPlanning.schemaVersion,
@@ -553,7 +529,7 @@ export function DataPanel() {
       {/* 唯一数据维护入口：动态维护任务与健康问题共享同一次扫描。 */}
       <DataMaintenanceCenter
         actions={maintenanceActions}
-        issues={health.issues}
+        issues={healthIssues}
         coverage={coverageByYear}
         onPreviewFix={openFixPreview}
         onAskAI={(issue) => { setAssistantIssue(issue); setAssistantOpen(true); }}

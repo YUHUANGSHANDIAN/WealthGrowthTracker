@@ -25,3 +25,27 @@ export function hasValidReportEvidence(report: FinancialReport): boolean {
     && round2(totalAssets(report.channels)) === round2(report.totalAmount)
     && Number.isFinite(report.previousTotalAmount);
 }
+
+/**
+ * Reconcile only reports whose stored facts are complete and internally consistent.
+ * The evidence records the exact canonical facts, not merely their source label.
+ */
+export function buildReportVerificationEvidence(
+  report: FinancialReport,
+  checkedAt?: string,
+): ReportVerificationEvidence | null {
+  if (!['normal', 'historical-backfill'].includes(report.generationSource ?? 'normal')
+    || !report.dataAsOf
+    || !report.channels
+    || report.channels.length === 0
+    || !Number.isFinite(report.previousTotalAmount)
+    || round2(totalAssets(report.channels)) !== round2(report.totalAmount)) {
+    return null;
+  }
+  return {
+    kind: 'snapshot-reconciliation',
+    checkedAt: checkedAt ?? report.updatedAt ?? report.generatedAt ?? report.createdAt ?? report.dataAsOf,
+    facts: reportFacts(report),
+    endDate: report.dataAsOf,
+  };
+}
