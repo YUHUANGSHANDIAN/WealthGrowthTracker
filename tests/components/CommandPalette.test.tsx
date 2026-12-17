@@ -1,12 +1,39 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { generateReport } from '../../src/features/reports/generate';
 import { CommandPalette } from '../../src/features/workspace/CommandPalette';
+import { useAppStore } from '../../src/store/appStore';
 import { useNavigationStore } from '../../src/store/navigationStore';
+import type { Channel, HistoryPoint } from '../../src/types';
+
+const { history: initialHistory, reports: initialReports } = useAppStore.getState();
 
 beforeEach(() => useNavigationStore.getState().navigate({ tab: 'overview' }));
 afterEach(() => {
   cleanup();
+  useAppStore.setState({ history: initialHistory, reports: initialReports });
   useNavigationStore.getState().navigate({ tab: 'overview' });
+});
+
+it('updates the report status when its source snapshot changes', () => {
+  const channels: Channel[] = [{
+    id: 'test-bank', name: '测试渠道', emoji: '🏦', color: '#123456',
+    amount: 100, isParent: true, isExpanded: true, children: [],
+  }];
+  const snapshot: HistoryPoint = { date: '2026-12-15', totalAmount: 100, channels };
+  const baseline: HistoryPoint = {
+    date: '2026-11-30', totalAmount: 90, channels: channels.map(channel => ({ ...channel, amount: 90 })),
+  };
+  const history = [baseline, snapshot];
+  const report = generateReport(history, 'monthly', snapshot.date, channels, snapshot.date);
+  useAppStore.setState({ history, reports: [report] });
+  render(<CommandPalette open onClose={vi.fn()} />);
+  fireEvent.change(screen.getByLabelText('搜索本地内容'), { target: { value: report.title } });
+  expect(screen.getByRole('button', { name: /已验证/ })).toBeInTheDocument();
+
+  act(() => useAppStore.setState({ history: [baseline] }));
+  expect(screen.getByRole('button', { name: /待核对/ })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /已验证/ })).not.toBeInTheDocument();
 });
 
 describe('local settings search', () => {
