@@ -1,6 +1,7 @@
 import type { FinancialReport } from '../../types';
 import { formatCNY } from '../../utils/money';
 import { CHANNEL_TERMS } from '../../constants/channelTerms';
+import { reportDates, reportDateSummary } from './reportDates';
 
 /** 报告文件基础名（ASCII，便于 CI / 文件系统），如 2026-W40-weekly-report。 */
 export function reportFileBase(report: FinancialReport): string {
@@ -54,9 +55,8 @@ export function reportHtml(report: FinancialReport): string {
       .join('');
   }
 
-  const dataAsOfLine = report.dataAsOf
-    ? ` · 数据截至 ${esc(report.dataAsOf)}`
-    : '';
+  const dates = reportDates(report);
+  const dateLine = `${reportDateSummary(report)} · ${dates.evidence}`;
 
   return `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"/>
@@ -78,7 +78,8 @@ td.child{padding-left:26px;color:#475569;font-size:13px}
 .note{font-size:12px;color:#94a3b8;margin-top:24px}
 </style></head><body>
 <h1>${esc(report.title)}</h1>
-<div class="sub">${esc(report.startDate)} ~ ${esc(report.endDate)}${report.wealthLevelName ? ' · 财富等级：' + esc(report.wealthLevelName) : ''}${dataAsOfLine}</div>
+<div class="sub">${esc(report.startDate)} ~ ${esc(report.endDate)}${report.wealthLevelName ? ' · 财富等级：' + esc(report.wealthLevelName) : ''}</div>
+<div class="sub">${esc(dateLine)}<br>生成 ${esc(dates.generatedAt)}${dates.updatedAt ? ' · 更新 ' + esc(dates.updatedAt) : ''}</div>
 <div class="grid">
   <div class="card"><div class="label">期末总资产</div><div class="value">${formatCNY(report.totalAmount)}</div></div>
   <div class="card"><div class="label">期初总资产</div><div class="value">${report.baselineStatus === 'unknown' || report.previousTotalAmount === undefined ? '未知' : formatCNY(report.previousTotalAmount)}</div></div>

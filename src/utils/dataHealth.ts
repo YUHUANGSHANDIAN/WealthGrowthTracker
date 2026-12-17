@@ -410,7 +410,7 @@ export function checkReportHealth(reports: FinancialReport[]): DataIssue[] {
       issues.push(makeIssue('reports', 'warning', '报告完整性待核对',
         `报告「${r.title || r.id}」缺少与当前报告事实绑定的验证证据`, null, {
           entityId: r.id,
-          evidenceRefs: [{ kind: 'report', id: r.id, label: r.title, date: r.dataAsOf ?? r.endDate }],
+          evidenceRefs: [{ kind: 'report', id: r.id, label: r.title, date: r.dataAsOf }],
         }));
     }
     if (!r.periodKey) issues.push(makeIssue('reports', 'warning', '报告缺少 periodKey', `报告「${r.title || r.id}」缺少周期标识`, null, { entityId: r.id }));

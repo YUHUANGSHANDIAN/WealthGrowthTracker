@@ -9,6 +9,8 @@ import { formatCNY } from '../../utils/money';
 import { addDays, todayString } from '../../utils/date';
 import { WealthHeroCard } from './WealthHeroCard';
 import { buildWorkQueue } from '../workspace/workQueue';
+import { reportDateSummary } from '../reports/reportDates';
+import { projectReportEvidence } from '../reports/normalize';
 import { taskKindOf } from '../../domain/portfolio/session';
 import { useWorkspaceHealthSnapshot } from '../workspace/useWorkspaceHealthSnapshot';
 
@@ -38,6 +40,8 @@ export function OverviewPanel({ onOpenLevels }: { onOpenLevels: () => void }) {
   const first = recent[0];
   const change = first && latest && first.date !== latest.date ? latest.totalAmount - first.totalAmount : null;
   const total = totalAssets(channels);
+  const displayedChannels = channels.filter((channel) => !channel.archived);
+  const distributionTotal = totalAssets(displayedChannels);
   const workQueue = useMemo(() => buildWorkQueue({
     channels, history, reports, goals, primaryGoalId, levelAchievements, lottery,
     monthlyPlanning, assetClassification, healthReviews, ledgerId, drafts, dataRevision,
@@ -124,8 +128,8 @@ export function OverviewPanel({ onOpenLevels }: { onOpenLevels: () => void }) {
             <h3>目标进度</h3>
             {primaryGoal ? <button className="mt-3 block w-full text-left" type="button" onClick={() => navigate({ tab: 'goals', goalId: primaryGoal.id })}><span className="text-sm font-medium">{primaryGoal.icon} {primaryGoal.name}</span><p className="mt-1 text-xs text-slate-500">目标 {formatCNY(primaryGoal.targetAmount)} · 当前共同资产基数 {formatCNY(total)}</p></button> : <p className="mt-3 text-sm text-slate-500">尚未建立目标。</p>}
           </Card>
-          {!hiddenModules.includes('reports') && <Card className="overview-section"><div className="flex items-center justify-between"><h3>最近报告</h3><Button size="sm" variant="ghost" onClick={() => hideModule('reports')}>隐藏</Button></div>{latestReports.map((report) => <button key={report.id} type="button" className="mt-3 block w-full text-left" onClick={() => navigate({ tab: 'reports', reportId: report.id })}><span className="block text-sm font-medium">{report.title}</span><span className="text-xs text-slate-500">数据截至 {report.dataAsOf ?? report.endDate} · {formatCNY(report.totalAmount)}</span></button>)}{!latestReports.length && <p className="mt-3 text-sm text-slate-500">还没有周期报告。</p>}</Card>}
-          <Card className="overview-section"><h3>资产分布</h3><div className="mt-2 space-y-3">{channels.filter((channel) => !channel.archived).map((channel) => <button key={channel.id} type="button" className="block w-full text-left" onClick={() => navigate({ tab: 'assets', channelId: channel.id })}><div className="flex justify-between gap-3 text-sm"><span>{channel.emoji} {channel.name}</span><span className="tabular">{formatCNY(channelTotal(channel))}</span></div><div className="mt-1.5 h-1.5 rounded bg-slate-100"><div className="h-full rounded" style={{ width: `${total > 0 ? Math.max(0, Math.min(100, channelTotal(channel) / total * 100)) : 0}%`, background: channel.color }} /></div></button>)}</div></Card>
+          {!hiddenModules.includes('reports') && <Card className="overview-section"><div className="flex items-center justify-between"><h3>最近报告</h3><Button size="sm" variant="ghost" onClick={() => hideModule('reports')}>隐藏</Button></div>{latestReports.map((report) => <button key={report.id} type="button" className="mt-3 block w-full text-left" onClick={() => navigate({ tab: 'reports', reportId: report.id })}><span className="block text-sm font-medium">{report.title}</span><span className="text-xs text-slate-500">{reportDateSummary(projectReportEvidence(report, history))} · {formatCNY(report.totalAmount)}</span></button>)}{!latestReports.length && <p className="mt-3 text-sm text-slate-500">还没有周期报告。</p>}</Card>}
+          <Card className="overview-section"><h3>资产分布</h3>{displayedChannels.length === 0 && <p className="text-sm text-slate-500">暂无未归档渠道</p>}<div className="mt-2 space-y-3">{displayedChannels.map((channel) => <button key={channel.id} type="button" className="block w-full text-left" onClick={() => navigate({ tab: 'assets', channelId: channel.id })}><div className="flex justify-between gap-3 text-sm"><span>{channel.emoji} {channel.name}</span><span className="tabular">{formatCNY(channelTotal(channel))}</span></div><div className="mt-1.5 h-1.5 rounded bg-slate-100"><div className="h-full rounded" style={{ width: `${distributionTotal > 0 ? Math.max(0, Math.min(100, channelTotal(channel) / distributionTotal * 100)) : 0}%`, background: channel.color }} /></div></button>)}</div></Card>
         </div>
       </div>
       {hiddenModules.length > 0 && <button type="button" className="text-xs text-slate-500 underline" onClick={() => setOverviewHiddenModules([])}>恢复所有总览模块</button>}

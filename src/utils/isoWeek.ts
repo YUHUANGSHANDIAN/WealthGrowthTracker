@@ -39,6 +39,7 @@ function mondayOfIsoWeek1(isoWeekYear: number): Date {
 
 /** 给定 (isoWeekYear, isoWeek)，返回该 ISO 周的 Monday→Sunday 范围。 */
 export function isoWeekRange(isoWeekYear: number, isoWeek: number): { startDate: string; endDate: string } {
+  if (!isValidIsoWeek(isoWeekYear, isoWeek)) throw new Error('ISO 周次无效');
   const monday = mondayOfIsoWeek1(isoWeekYear);
   monday.setUTCDate(monday.getUTCDate() + (isoWeek - 1) * 7);
   const sunday = new Date(monday);
@@ -53,8 +54,7 @@ export function parseWeeklyPeriodKey(key: string | undefined): IsoWeekIdentity |
   if (!m) return null;
   const isoWeekYear = Number(m[1]);
   const isoWeek = Number(m[2]);
-  if (!Number.isFinite(isoWeekYear) || !Number.isFinite(isoWeek)) return null;
-  if (isoWeek < 1 || isoWeek > 53) return null;
+  if (!isValidIsoWeek(isoWeekYear, isoWeek)) return null;
   return { isoWeekYear, isoWeek };
 }
 
@@ -65,13 +65,16 @@ export function parseWeeklyTitle(title: string | undefined): IsoWeekIdentity | n
   if (!m) return null;
   const isoWeekYear = Number(m[1]);
   const isoWeek = Number(m[2]);
-  if (!Number.isFinite(isoWeekYear) || isoWeek < 1 || isoWeek > 53) return null;
+  if (!isValidIsoWeek(isoWeekYear, isoWeek)) return null;
   return { isoWeekYear, isoWeek };
 }
 
 /** 校验 (isoWeekYear, isoWeek) 是否为合法 ISO 周。 */
 export function isValidIsoWeek(isoWeekYear: number, isoWeek: number): boolean {
-  return Number.isFinite(isoWeekYear) && Number.isFinite(isoWeek) && isoWeek >= 1 && isoWeek <= 53;
+  if (!Number.isInteger(isoWeekYear) || isoWeekYear < 100 || isoWeekYear > 9999
+      || !Number.isInteger(isoWeek) || isoWeek < 1 || isoWeek > 53) return false;
+  const span = mondayOfIsoWeek1(isoWeekYear + 1).getTime() - mondayOfIsoWeek1(isoWeekYear).getTime();
+  return isoWeek <= span / (7 * 86_400_000);
 }
 
 /** 由身份生成 canonical 周报周期（所有字段唯一一致）。 */
@@ -132,6 +135,7 @@ export function isoWeekOfDate(date: string): IsoWeekIdentity | null {
   const d = Number(m[3]);
   if (!Number.isFinite(y) || !Number.isFinite(mo) || !Number.isFinite(d)) return null;
   const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
   const dayNum = dt.getUTCDay() || 7;
   const thursday = new Date(dt);
   thursday.setUTCDate(dt.getUTCDate() + 4 - dayNum);

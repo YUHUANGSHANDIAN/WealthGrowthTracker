@@ -10,6 +10,7 @@ import { channelAmount, leafChannels, totalAssets } from '../../utils/channels';
 import { addDays, monthStart, todayString, weekStart } from '../../utils/date';
 import { diffMoney, round2 } from '../../utils/money';
 import { parentDirectLabel } from '../../constants/channelTerms';
+import { canonicalJson } from '../../utils/canonicalHash';
 
 export type TrendGranularity = 'raw' | 'weekly' | 'monthly' | 'quarterly' | 'yearly';
 export type TrendBaselineMode = 'in-range' | 'previous';
@@ -46,6 +47,12 @@ export interface AssetTrendResult {
   rawPoints: AssetTrendPoint[];
   kpis: TrendKpis;
   granularity: TrendGranularity;
+  conflicts: HistoryObservationConflict[];
+}
+
+export interface HistoryObservationConflict {
+  date: string;
+  observations: HistoryPoint[];
 }
 
 export interface CompositionSeries {
@@ -94,13 +101,30 @@ export interface ChangeExplanation {
   interpretation: string;
 }
 
-function validHistory(history: readonly HistoryPoint[]): HistoryPoint[] {
-  const byDate = new Map<string, HistoryPoint>();
+export function indexHistoryObservations(history: readonly HistoryPoint[]) {
+  const byDate = new Map<string, HistoryPoint[]>();
   for (const point of history) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(point.date) || !Number.isFinite(point.totalAmount)) continue;
-    byDate.set(point.date, point);
+    const date = new Date(`${point.date}T00:00:00Z`);
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== point.date) continue;
+    const group = byDate.get(point.date) ?? [];
+    group.push(point);
+    byDate.set(point.date, group);
   }
-  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+  const points: HistoryPoint[] = [];
+  const conflicts: HistoryObservationConflict[] = [];
+  for (const [date, group] of [...byDate].sort(([a], [b]) => a.localeCompare(b))) {
+    const observations = group.map((point) => ({ point, key: canonicalJson(point) }))
+      .sort((a, b) => a.key.localeCompare(b.key)).map(({ point }) => point);
+    const facts = new Set(observations.map((point) => canonicalJson([point.totalAmount, point.channels])));
+    if (facts.size > 1) conflicts.push({ date, observations });
+    else if (observations[0]) points.push(observations[0]);
+  }
+  return { points, conflicts };
+}
+
+function validHistory(history: readonly HistoryPoint[]): HistoryPoint[] {
+  return indexHistoryObservations(history).points;
 }
 
 function inCalendarRange(point: HistoryPoint, start: string, end: string): boolean {
@@ -118,12 +142,13 @@ function coverageKind(point: HistoryPoint): AssetTrendPoint['coverage'] {
 }
 
 function toRawPoint(point: HistoryPoint): AssetTrendPoint {
+  const coverage = coverageKind(point);
   return {
     bucketStart: point.date,
     observedAt: point.date,
-    value: point.totalAmount,
+    value: coverage === 'invalid' ? null : point.totalAmount,
     ...(point.source ? { source: point.source } : {}),
-    coverage: coverageKind(point),
+    coverage,
   };
 }
 
@@ -207,12 +232,16 @@ export function buildAssetTrend(input: {
   includeLive?: boolean;
   today?: string;
 }): AssetTrendResult {
-  const sorted = validHistory(input.history).filter((point) => point.date <= input.endDate);
-  if (!sorted.length) {
+  const index = indexHistoryObservations(input.history);
+  const sorted = index.points.filter((point) => point.date <= input.endDate);
+  const conflicts = index.conflicts.filter(({ date }) => date <= input.endDate && (!input.startDate || date >= input.startDate));
+  const firstDate = [sorted[0]?.date, conflicts[0]?.date].filter((date): date is string => Boolean(date)).sort()[0];
+  if (!firstDate) {
     return {
       points: [],
       rawPoints: [],
       granularity: input.granularity,
+      conflicts,
       kpis: {
         startValue: null, startDate: null, endValue: null, endDate: null,
         baselineOutsideRange: false, liveValue: null, liveDate: null,
@@ -221,14 +250,22 @@ export function buildAssetTrend(input: {
       },
     };
   }
-  const rangeStart = input.startDate ?? sorted[0]!.date;
+  const rangeStart = input.startDate ?? firstDate;
   if (rangeStart > input.endDate) throw new Error('趋势起始日期不能晚于结束日期');
   const inRange = sorted.filter((point) => inCalendarRange(point, rangeStart, input.endDate));
-  const previous = [...sorted].reverse().find((point) => point.date < rangeStart) ?? null;
-  const baseline = input.baselineMode === 'previous' && previous ? previous : inRange[0] ?? null;
-  const endPoint = [...inRange].reverse()[0] ?? null;
+  const validInRange = inRange.filter((point) => coverageKind(point) !== 'invalid');
+  const previous = [...sorted].reverse().find((point) => point.date < rangeStart && coverageKind(point) !== 'invalid') ?? null;
+  const baseline = input.baselineMode === 'previous' && previous ? previous : validInRange[0] ?? null;
+  const endPoint = validInRange[validInRange.length - 1] ?? null;
   const rawPoints = inRange.map(toRawPoint);
-  const points = addGapMarkers(aggregatePoints(rawPoints, input.granularity), input.granularity);
+  const interruptions: AssetTrendPoint[] = conflicts.map(({ date }) => ({
+    bucketStart: date, observedAt: null, value: null, coverage: 'invalid',
+  }));
+  const points = [
+    ...addGapMarkers(aggregatePoints(rawPoints, input.granularity), input.granularity)
+      .filter((point) => !interruptions.some((gap) => gap.bucketStart === (point.observedAt ?? point.bucketStart))),
+    ...interruptions,
+  ].sort((a, b) => (a.observedAt ?? a.bucketStart).localeCompare(b.observedAt ?? b.bucketStart));
   const values = rawPoints.map((point) => point.value).filter((value): value is number => value !== null);
   const startValue = baseline?.totalAmount ?? null;
   const endValue = endPoint?.totalAmount ?? null;
@@ -237,12 +274,13 @@ export function buildAssetTrend(input: {
   const liveNeeded = input.includeLive === true && input.endDate === today
     && (!endPoint || endPoint.date < today);
   const liveValue = liveNeeded ? totalAssets([...input.channels]) : null;
-  const observedDays = new Set(inRange.map((point) => point.date)).size;
+  const observedDays = validInRange.length;
   const days = calendarDays(rangeStart, input.endDate);
   return {
     points,
     rawPoints,
     granularity: input.granularity,
+    conflicts,
     kpis: {
       startValue,
       startDate: baseline?.date ?? null,
@@ -252,7 +290,7 @@ export function buildAssetTrend(input: {
       liveValue,
       liveDate: liveLiveDate(liveValue, today),
       change,
-      changeRate: change === null || startValue === null || startValue === 0 ? null : round2((change / Math.abs(startValue)) * 100),
+      changeRate: change === null || startValue === null || startValue <= 0 ? null : round2((change / startValue) * 100),
       max: values.length ? Math.max(...values) : null,
       min: values.length ? Math.min(...values) : null,
       mean: values.length ? round2(values.reduce((sum, value) => sum + value, 0) / values.length) : null,

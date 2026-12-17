@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
+import { reportDates, reportDateSummary } from './reportDates';
+import { projectReportEvidence } from './normalize';
 import type { ReactNode } from 'react';
 import { useAppStore } from '../../store/appStore';
 import { useWorkspaceStore } from '../../store/workspaceStore';
@@ -56,8 +58,9 @@ type TypeFilter = 'all' | ReportType | 'archived';
 type TimeFilter = 'all' | 'this-year' | 'last-year' | '12m' | 'custom';
 
 export function ReportsPanel() {
-  const reports = useAppStore((s) => s.reports);
+  const storedReports = useAppStore((s) => s.reports);
   const history = useAppStore((s) => s.history);
+  const reports = useMemo(() => storedReports.map((report) => projectReportEvidence(report, history)), [storedReports, history]);
   const reportSortSpec = useAppStore((s) => s.reportSortSpec);
   const { prepareReport, confirmReport, archiveReport, deleteReports, setReportSortSpec, updateReportMetadata, repairReport, pushToast, commitReportEdit } = useAppStore();
 
@@ -72,7 +75,7 @@ export function ReportsPanel() {
   const [repairTarget, setRepairTarget] = useState<FinancialReport | null>(null);
   const [editFull, setEditFull] = useState<FinancialReport | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<string[] | null>(null);
   const [sortEditorOpen, setSortEditorOpen] = useState(false);
   const hidden = useWorkspaceStore(s => s.amountsHidden);
   const navigate = useNavigationStore((s) => s.navigate);
@@ -153,6 +156,15 @@ export function ReportsPanel() {
     return sortReports(list, reportSortSpec);
   }, [reports, typeFilter, timeFilter, customYear, nowYear, today, search, reportSortSpec]);
 
+  const visibleIds = useMemo(() => new Set(filtered.map((report) => report.id)), [filtered]);
+  const selectedReports = filtered.filter((report) => selected.has(report.id));
+  useEffect(() => {
+    setSelected((current) => {
+      const visible = [...current].filter((id) => visibleIds.has(id));
+      return visible.length === current.size ? current : new Set(visible);
+    });
+  }, [visibleIds]);
+
   function generate() {
     try { setProposal(prepareReport(reportType, today)); }
     catch (error) { pushToast(error instanceof Error ? error.message : '无法准备报告', 'error'); }
@@ -179,12 +191,8 @@ export function ReportsPanel() {
     });
   }
 
-  function selectedItems(): FinancialReport[] {
-    return reports.filter((r) => selected.has(r.id));
-  }
-
   async function exportSelected(format: 'json' | 'csv' | 'html' = 'json') {
-    const items = selectedItems();
+    const items = selectedReports;
     if (items.length === 0) return;
     if (format === 'csv') {
       const { header, rows } = buildReportsIndexCsv(items);
@@ -307,12 +315,12 @@ export function ReportsPanel() {
             setCustomYear(typeof filters.customYear === 'string' ? filters.customYear : String(new Date().getFullYear()));
           }}
         />
-        {selected.size > 0 && (
+        {selectedReports.length > 0 && (
           <>
             <Button variant="outline" size="sm" onClick={() => exportSelected('json')}>⬇ JSON</Button>
             <Button variant="outline" size="sm" onClick={() => exportSelected('html')}>HTML</Button>
             <Button variant="outline" size="sm" onClick={() => exportSelected('csv')}>CSV 索引</Button>
-            <Button variant="danger" size="sm" onClick={() => setConfirmDelete(true)}>删除所选 ({selected.size})</Button>
+            <Button variant="danger" size="sm" onClick={() => setConfirmDelete(selectedReports.map((report) => report.id))}>删除所选 ({selectedReports.length})</Button>
           </>
         )}
       </div>
@@ -332,7 +340,7 @@ export function ReportsPanel() {
               onToggle={() => toggleSelect(r.id)}
               onOpen={() => { if (!hidden) navigate({ tab: 'reports', reportId: r.id, reportMode: 'read' }); }}
               onArchive={() => void reportAction(() => archiveReport(r.id))}
-              onDelete={() => { setSelected(new Set([r.id])); setConfirmDelete(true); }}
+              onDelete={() => setConfirmDelete([r.id])}
             />
           ))}
         </div>
@@ -414,15 +422,21 @@ export function ReportsPanel() {
       />
 
       <ConfirmDialog
-        open={confirmDelete}
+        open={confirmDelete !== null}
         title="批量删除报告"
-        message={`确定删除选中的 ${selected.size} 份报告吗？桌面版会先创建备份。`}
-        onCancel={() => setConfirmDelete(false)}
+        message={`确定删除选中的 ${confirmDelete?.length ?? 0} 份报告吗？桌面版会先创建备份。`}
+        onCancel={() => setConfirmDelete(null)}
         onConfirm={() => {
+          if (!confirmDelete) return;
+          if (confirmDelete.some((id) => !visibleIds.has(id))) {
+            setConfirmDelete(null);
+            pushToast('报告筛选已变化，请重新选择。', 'info');
+            return;
+          }
           void reportAction(async () => {
-            await deleteReports([...selected]);
+            await deleteReports(confirmDelete);
             setSelected(new Set());
-            setConfirmDelete(false);
+            setConfirmDelete(null);
           });
         }}
       />
@@ -614,12 +628,7 @@ function ReportDetailModal({
             <Stat label="本期变化" value={report.baselineStatus === 'unknown' || report.previousTotalAmount === undefined ? '—' : `${positive ? '+' : ''}${formatCNY(report.changeAmount)}`} tone={positive ? 'up' : 'down'} />
             <Stat label="变化率" value={report.baselineStatus === 'unknown' || report.previousTotalAmount === undefined ? '—' : `${positive ? '+' : ''}${report.changePercentage.toFixed(1)}%`} tone={positive ? 'up' : 'down'} />
           </div>
-          {report.dataAsOf && (
-            <p className="text-xs text-slate-400 mt-2">
-              数据截至 {report.dataAsOf}
-              {report.reportType === 'monthly' ? '（该月最后有效记录）' : ''}
-            </p>
-          )}
+          <p className="text-xs text-slate-600 mt-2">{reportDateSummary(report)} · {reportDates(report).evidence}</p>
         </section>
 
         {/* 周期统计 */}
@@ -731,7 +740,8 @@ function ReportDetailModal({
         </div>
 
         <div className="text-xs text-slate-400">
-          生成时间：{report.createdAt ? new Date(report.createdAt).toLocaleString('zh-CN') : '—'}
+          生成时间：{reportDates(report).generatedAt ? new Date(reportDates(report).generatedAt).toLocaleString('zh-CN') : '—'}
+          {report.updatedAt ? ` · 更新时间：${new Date(report.updatedAt).toLocaleString('zh-CN')}` : ''}
           {report.revision && report.revision > 1 ? ` · 修订 ${report.revision}` : ''}
           {report.sourceVersion ? ` · 版本 v${report.sourceVersion}` : ''}
         </div>

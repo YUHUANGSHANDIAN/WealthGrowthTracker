@@ -1,5 +1,6 @@
 import type { FinancialReport } from '../../types';
 import { reportFileBase, reportHtml } from './reportFile';
+import { reportDates } from './reportDates';
 
 /**
  * 报告文件索引（reports/index.json）与 CSV 索引导出。
@@ -16,6 +17,13 @@ export interface ReportIndexEntry {
   revision: number;
   relativePath: string;
   schemaVersion: number;
+  startDate: string;
+  endDate: string;
+  dataAsOf: string;
+  periodAnchor: string;
+  generatedAt: string;
+  integrity: string;
+  evidence: string;
 }
 
 /** 单份报告的索引条目（供 reports/index.json）。 */
@@ -27,10 +35,11 @@ export function reportIndexEntry(report: FinancialReport): ReportIndexEntry {
     type: report.reportType,
     title: report.title,
     createdAt: report.createdAt,
-    updatedAt: report.updatedAt ?? report.createdAt,
     revision: report.revision ?? 1,
     relativePath: rel,
     schemaVersion: report.reportSchemaVersion ?? 2,
+    ...reportDates(report),
+    updatedAt: report.updatedAt ?? report.createdAt,
   };
 }
 
@@ -45,10 +54,10 @@ export function buildReportIndex(reports: FinancialReport[]): { version: number;
 
 /** CSV 索引（报告列表导出）。 */
 export function buildReportsIndexCsv(reports: FinancialReport[]): { header: string[]; rows: (string | number)[][] } {
-  const header = ['reportId', 'periodKey', 'type', 'title', 'createdAt', 'updatedAt', 'revision', 'relativePath', 'schemaVersion'];
+  const header = ['reportId', 'periodKey', 'type', 'title', 'createdAt', 'updatedAt', 'revision', 'relativePath', 'schemaVersion', 'startDate', 'endDate', 'dataAsOf', 'periodAnchor', 'generatedAt', 'integrity', 'evidence'];
   const rows = reports.map((r) => {
     const e = reportIndexEntry(r);
-    return [e.reportId, e.periodKey, e.type, e.title, e.createdAt, e.updatedAt, e.revision, e.relativePath, e.schemaVersion];
+    return [e.reportId, e.periodKey, e.type, e.title, e.createdAt, e.updatedAt, e.revision, e.relativePath, e.schemaVersion, e.startDate, e.endDate, e.dataAsOf, e.periodAnchor, e.generatedAt, e.integrity, e.evidence];
   });
   return { header, rows };
 }

@@ -113,7 +113,24 @@ describe('资产历史趋势计算', () => {
     expect(trend.kpis.startValue).toBe(-100);
     expect(trend.kpis.endValue).toBe(-80);
     expect(trend.kpis.change).toBe(20);
-    expect(trend.kpis.changeRate).toBe(20);
+    expect(trend.kpis.changeRate).toBeNull();
+  });
+
+  it('exposes every same-day conflicting observation and never picks a winner', () => {
+    const observations: HistoryPoint[] = [
+      { date: '2026-01-02', totalAmount: 110, source: 'manual' },
+      { date: '2026-01-02', totalAmount: 140, source: 'import' },
+    ];
+    const input = {
+      channels, startDate: '2026-01-01', endDate: '2026-01-03', granularity: 'raw' as const,
+    };
+    const left = { date: '2026-01-01', totalAmount: 100 };
+    const right = { date: '2026-01-03', totalAmount: 130 };
+    const trend = buildAssetTrend({ ...input, history: [left, ...observations, right] });
+    expect(trend).toEqual(buildAssetTrend({ ...input, history: [left, ...observations.reverse(), right] }));
+    expect(trend.conflicts[0]?.observations.map((value) => value.totalAmount).sort()).toEqual([110, 140]);
+    expect(trend.points.find((point) => point.bucketStart === '2026-01-02')?.value).toBeNull();
+    expect(trend.kpis.max).toBe(130);
   });
 
   it('缺失渠道为未知而非 0，重命名保持稳定 ID', () => {

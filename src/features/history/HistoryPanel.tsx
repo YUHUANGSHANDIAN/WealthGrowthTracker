@@ -8,6 +8,7 @@ import { Modal, ConfirmDialog } from '../../components/ui/Modal';
 import { TextField } from '../../components/ui/form';
 import type { HistoryEditProposal } from './transaction';
 import { HistoryRecords } from './HistoryRecords';
+import { ReviewRecords } from './ReviewRecords';
 import { buildHistoryRows, historySource, isHistoryDate } from './historyView';
 import { useNavigationStore } from '../../store/navigationStore';
 import { FilterBar, PageHeader, SavedViewBar } from '../../components/ui/workspace';
@@ -22,6 +23,7 @@ export function HistoryPanel() {
   const routeHistoryDate = useNavigationStore((state) => state.historyDate);
 
   const [formOpen, setFormOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const [editingDate, setEditingDate] = useState<string | null>(null);
   const [date, setDate] = useState(todayString());
   const [amount, setAmount] = useState<string>('');
@@ -63,6 +65,13 @@ export function HistoryPanel() {
     if (rangeEnd) list = list.filter((row) => row.point.date <= rangeEnd);
     return list;
   }, [sortedAsc, rangeStart, rangeEnd, rangeInvalid]);
+  const visibleDates = useMemo(() => new Set(filtered.map((row) => row.point.date)), [filtered]);
+  useEffect(() => {
+    setSelected((current) => {
+      const visible = [...current].filter((date) => visibleDates.has(date));
+      return visible.length === current.size ? current : new Set(visible);
+    });
+  }, [visibleDates]);
 
   useEffect(() => {
     if (hidden) { setAmount(''); setFormOpen(false); setProposal(null); setDiscardOpen(false); }
@@ -136,7 +145,7 @@ export function HistoryPanel() {
   }
 
   const display = [...filtered].reverse();
-  const selectedDates = [...new Set(history.filter(point => selected.has(point.date)).map(point => point.date))];
+  const selectedDates = [...visibleDates].filter((date) => selected.has(date));
   const observedDays = new Set(filtered.filter(row => row.validDate && !row.future && row.coverage.kind !== 'invalid').map(row => row.point.date)).size;
   const firstDate = rangeStart || filtered.find(row => row.validDate)?.point.date;
   const lastDate = rangeEnd || [...filtered].reverse().find(row => row.validDate)?.point.date;
@@ -152,6 +161,10 @@ export function HistoryPanel() {
         context={<><span>{history.length} 条记录</span><span>·</span><span>每个日期最多一条</span></>}
         primaryAction={<Button onClick={openAdd} disabled={hidden}>添加历史记录</Button>}
       />
+      <details className="rounded-lg border border-slate-200 p-3" onToggle={(event) => setReviewOpen(event.currentTarget.open)}>
+        <summary className="cursor-pointer text-sm font-medium">浏览快照和周期报告</summary>
+        {reviewOpen && <div className="mt-3"><ReviewRecords /></div>}
+      </details>
       <Card className="p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-semibold text-slate-800">快照覆盖</h2>
@@ -286,6 +299,10 @@ export function HistoryPanel() {
         onCancel={() => setDeletingDates(null)}
         onConfirm={() => {
           if (!deletingDates) return;
+          if (deletingDates.some((date) => !visibleDates.has(date))) {
+            setDeleteError('日期筛选已变化，请取消后重新选择。');
+            return;
+          }
           try {
             deleteHistoryPoints(deletingDates);
             setSelected(previous => new Set([...previous].filter(recordDate => !deletingDates.includes(recordDate))));

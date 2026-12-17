@@ -1,10 +1,43 @@
 import { REPORT_RENDERER_VERSION, REPORT_SCHEMA_VERSION } from '../../features/reports/normalize';
+import { canonicalWeeklyPeriod, parseWeeklyPeriodKey } from '../../utils/isoWeek';
 
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 const amount = (value: unknown): boolean => typeof value === 'number' && Number.isFinite(value);
 const date = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
   Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+const instant = (value: unknown): boolean => typeof value === 'string'
+  && /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value));
+
+function validateReportProvenance(report: Record<string, unknown>): void {
+  const provenance = report.periodDateProvenance;
+  if (provenance !== undefined) {
+    if (!record(provenance) || provenance.source !== 'user-rule' || !instant(provenance.inferredAt)
+        || typeof provenance.reason !== 'string' || !provenance.reason.trim()
+        || !date(provenance.anchorDate) || provenance.periodType !== report.reportType) {
+      throw new Error('推断周期日期来源无效');
+    }
+    if (provenance.periodType === 'weekly' && provenance.rule === 'iso-week-sunday') {
+      const identity = parseWeeklyPeriodKey(typeof report.periodKey === 'string' ? report.periodKey : undefined);
+      const period = identity && canonicalWeeklyPeriod(identity);
+      if (!period || report.startDate !== period.startDate || report.endDate !== period.endDate
+          || provenance.anchorDate !== period.endDate) throw new Error('周报推断周期与 ISO 周不符');
+    } else if (provenance.periodType === 'yearly' && provenance.rule === 'calendar-year-jan-01') {
+      const year = provenance.anchorDate.slice(0, 4);
+      if (provenance.anchorDate !== `${year}-01-01` || report.startDate !== provenance.anchorDate
+          || report.periodKey !== `yearly:${year}` || report.endDate !== `${year}-12-31`) {
+        throw new Error('年报推断周期与公历年不符');
+      }
+    } else {
+      throw new Error('推断周期日期规则无效');
+    }
+  }
+  const review = report.verificationReview;
+  if (review !== undefined && (!record(review) || review.source !== 'local-history' || !instant(review.checkedAt)
+      || (review.outcome !== 'insufficient-evidence' && review.outcome !== 'snapshot-conflict'))) {
+    throw new Error('报告核验记录无效');
+  }
+}
 
 function numericFields(value: Record<string, unknown>, fields: string[], context: string, required = false): void {
   for (const field of fields) {
@@ -65,6 +98,7 @@ export function validateLedgerShape(ledger: unknown, reports: unknown): void {
         validateDetails(report.assetComposition.parents, '报告资产构成');
       }
       if (report.dataAsOf !== undefined && (!date(report.dataAsOf) || report.dataAsOf > report.endDate)) throw new Error('报告数据截至日期无效');
+      validateReportProvenance(report);
       if (report.baselineStatus !== undefined && !['known', 'unknown'].includes(String(report.baselineStatus))) throw new Error('报告期初基准状态无效');
       if (report.baselineStatus === 'known' && report.previousTotalAmount === undefined) throw new Error('报告标记期初已知但缺少期初金额');
     }

@@ -8,7 +8,8 @@ export interface AssetTrendChartSeries {
   color: string;
   dashed?: boolean;
   area?: boolean;
-  points: Array<{ date: string; value: number | null }>;
+  pointsOnly?: boolean;
+  points: Array<{ id?: string; date: string; value: number | null; label?: string }>;
 }
 
 export interface AssetTrendChartMarker {
@@ -75,10 +76,13 @@ export function AssetTrendChart({
 
   const activeDate = lockedDate ?? hoverDate;
   const activeRows = activeDate
-    ? detailedSeries.map((item) => ({
-        ...item,
-        value: item.points.find((point) => point.date === activeDate)?.value ?? null,
-      }))
+    ? detailedSeries.flatMap((item) => {
+        const observations = item.points.filter((point) => point.date === activeDate);
+        if (!observations.length) return item.pointsOnly ? [] : [{ id: item.id, name: item.name, color: item.color, value: null }];
+        return observations.map((point) => ({
+          id: `${item.id}:${point.id ?? point.date}`, name: point.label ?? item.name, color: item.color, value: point.value,
+        }));
+      })
     : [];
 
   function dateAtClientX(clientX: number): string | null {
@@ -191,7 +195,7 @@ export function AssetTrendChart({
             if (segment.length) segments.push(segment);
             return (
               <g key={item.id}>
-                {segments.map((segmentPoints, index) => (
+                {!item.pointsOnly && segments.map((segmentPoints, index) => (
                   <g key={index}>
                     {item.area && (
                       <path
@@ -211,8 +215,9 @@ export function AssetTrendChart({
                     />
                   </g>
                 ))}
-                {points.filter((point) => point.value !== null && model.visibleDates.length <= 120).map((point) => (
-                  <circle key={point.date} cx={model.x(point.date)} cy={model.yScale(point.value!)} r={2.6} fill={item.color} />
+                {points.filter((point) => point.value !== null && (item.pointsOnly || model.visibleDates.length <= 120)).map((point) => (
+                  <circle key={point.id ?? point.date} cx={model.x(point.date)} cy={model.yScale(point.value!)} r={item.pointsOnly ? 4 : 2.6}
+                    fill={item.pointsOnly ? 'var(--body-bg, white)' : item.color} stroke={item.pointsOnly ? item.color : undefined} strokeWidth={2} />
                 ))}
               </g>
             );
@@ -311,8 +316,8 @@ export function AssetTrendChart({
                 <tr key={date}>
                   <th scope="row" className="tabular">{date}</th>
                   {detailedSeries.map((item) => {
-                    const value = item.points.find((point) => point.date === date)?.value;
-                    return <td key={item.id} className="tabular">{value === null || value === undefined ? '未知' : valueFormatter(value)}</td>;
+                    const values = item.points.filter((point) => point.date === date && point.value !== null);
+                    return <td key={item.id} className="tabular">{values.length ? values.map((point) => `${point.label ? point.label + ' ' : ''}${valueFormatter(point.value!)}`).join(' / ') : '未知'}</td>;
                   })}
                 </tr>
               ))}

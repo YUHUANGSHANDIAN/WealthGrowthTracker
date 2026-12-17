@@ -1,4 +1,5 @@
 import type { AssetClassificationState } from '../domain/assets/classification';
+import { projectReportEvidence } from '../features/reports/normalize';
 import type { MonthlyPlanningState } from '../domain/portfolio/types';
 import type {
   Channel,
@@ -38,7 +39,7 @@ export function scanAllHealth(input: HealthScanInput): DataIssue[] {
   const base = checkDataHealth(input.channels, input.history);
   return [
     ...base.issues,
-    ...checkReportHealth(input.reports),
+    ...checkReportHealth(input.reports.map((report) => projectReportEvidence(report, input.history))),
     ...checkGoalHealth(input.goals, input.primaryGoalId),
     ...checkAchievementHealth(input.levelAchievements),
     ...checkLotteryHealth(input.lottery),

@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { projectReportEvidence } from '../reports/normalize';
+import { reportDateSummary } from '../reports/reportDates';
 import { useAppStore } from '../../store/appStore';
 import { useNavigationStore, type Route, type TabId } from '../../store/navigationStore';
 import { Modal } from '../../components/ui/Modal';
@@ -24,6 +26,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const [query, setQuery] = useState('');
   const channels = useAppStore((state) => state.channels);
   const reports = useAppStore((state) => state.reports);
+  const history = useAppStore((state) => state.history);
   const goals = useAppStore((state) => state.goals);
   const monthly = useAppStore((state) => state.monthlyPlanning);
 
@@ -59,10 +62,11 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       }
     }
     for (const report of reports) {
+      const currentReport = projectReportEvidence(report, history);
       all.push({
         key: `report:${report.id}`,
         label: report.title,
-        detail: `财务报告 · ${report.startDate} — ${report.endDate} · 数据截至 ${report.dataAsOf ?? report.endDate}`,
+        detail: `财务报告 · ${report.startDate} — ${report.endDate} · ${reportDateSummary(currentReport)}`,
         route: { tab: 'reports', reportId: report.id, reportMode: 'read' },
       });
     }
@@ -98,7 +102,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     return all
       .filter((item) => `${item.label} ${item.detail} ${item.keywords ?? ''}`.toLowerCase().includes(needle))
       .slice(0, 30);
-  }, [channels, goals, monthly.sessions, query, reports]);
+  }, [channels, goals, history, monthly.sessions, query, reports]);
 
   function choose(route: Route) {
     useNavigationStore.getState().navigate(route);

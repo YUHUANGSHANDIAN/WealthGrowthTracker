@@ -205,7 +205,10 @@ export function generateReport(
   }
 
   // 规范化：补 periodKey / completeness / schemaVersion（幂等）
-  return normalizeFinancialReport(report, [], { issueEvidence: true });
+  const observations = isCurrentPeriod && endChannels
+    ? [...history, { date: now, channels: endChannels, totalAmount: total }]
+    : history;
+  return normalizeFinancialReport(report, observations, { issueEvidence: true });
 }
 
 /** 报表归档状态切换。 */
