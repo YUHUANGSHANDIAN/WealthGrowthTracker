@@ -126,8 +126,8 @@ export function needsV15Migration(fromVersion: string | null): boolean {
  * 对旧报告补 periodKey / title / ISO week / wealthLevel / topChannels / completeness / schemaVersion；
  * 绝不编造历史渠道构成与期间极值。返回 { reports, changed }。
  */
-export function migrateReportsV13(reports: FinancialReport[], history: HistoryPoint[] = []): { reports: FinancialReport[]; changed: number } {
-  return normalizeAndReport(reports, history);
+export function migrateReportsV13(reports: FinancialReport[], history: HistoryPoint[] = [], issueEvidence = true): { reports: FinancialReport[]; changed: number } {
+  return normalizeAndReport(reports, history, issueEvidence);
 }
 
 /** 当前报告 schema 版本（供测试与设置「关于」展示）。 */

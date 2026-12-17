@@ -14,6 +14,7 @@ import {
   buildChannelComposition,
   compareHistoryObservations,
   downsamplePreservingExtremes,
+  indexHistoryObservations,
   type AssetTrendPoint,
   type ClassificationLabelMode,
   type TrendBaselineMode,
@@ -159,6 +160,15 @@ export function AssetTrendsPanel() {
   const percent = (value: number | null) => value === null ? '不可计算' : `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
   const trendPoints = trend?.points ?? [];
   const chartPoints = downsamplePreservingExtremes(trendPoints);
+  const inferred = reports.flatMap((report) => {
+    const date = report.periodDateProvenance?.anchorDate;
+    return date && (!startDate || date >= startDate) && date <= endDate && Number.isFinite(report.totalAmount)
+      ? [{ id: report.id, date, value: report.totalAmount, label: `${report.title} · 修订 ${report.revision ?? 1} · 周期推断` }]
+      : [];
+  });
+  const inferredSeries = inferred.length
+    ? [{ id: 'inferred-reports', name: '报告周期推断', color: '#7c3aed', pointsOnly: true, points: inferred }]
+    : [];
   const meanPoints = showMean ? rollingMean(trendPoints) : [];
   const livePoints = trend?.kpis.liveValue !== null && trend?.kpis.liveDate
     ? [{ date: trend.kpis.liveDate, value: trend.kpis.liveValue }]
@@ -167,20 +177,24 @@ export function AssetTrendsPanel() {
     { id: 'total', name: '总资产', color: BRAND, area: true, points: chartPoints.map((point) => ({ date: point.observedAt ?? point.bucketStart, value: point.value })) },
     ...(showMean ? [{ id: 'mean', name: '3 点参考均值', color: '#7c3aed', dashed: true, points: meanPoints }] : []),
     ...(livePoints.length ? [{ id: 'live', name: '实时（未入历史）', color: '#f59e0b', dashed: true, points: livePoints }] : []),
+    ...inferredSeries,
   ];
   const detailedSeries = [
     { id: 'total', name: '总资产', color: BRAND, area: true, points: trendPoints.map((point) => ({ date: point.observedAt ?? point.bucketStart, value: point.value })) },
     ...(showMean ? [{ id: 'mean', name: '3 点参考均值', color: '#7c3aed', dashed: true, points: meanPoints }] : []),
     ...(livePoints.length ? [{ id: 'live', name: '实时（未入历史）', color: '#f59e0b', dashed: true, points: livePoints }] : []),
+    ...inferredSeries,
   ];
-  const selectedRaw = selectedDate ? history.find((point) => point.date === selectedDate) : undefined;
+  const observations = useMemo(() => indexHistoryObservations(history), [history]);
+  const selectedRaw = selectedDate ? observations.points.find((point) => point.date === selectedDate) : undefined;
+  const selectedConflict = trend?.conflicts.find((item) => item.date === selectedDate);
   const selectedDelta = selectedDate ? pointDelta(trendPoints, selectedDate) : null;
   const observationDates = useMemo(
-    () => [...history]
+    () => observations.points
       .filter((point) => point.date <= today && (!startDate || point.date >= startDate) && point.date <= endDate)
       .map((point) => point.date)
       .sort((a, b) => a.localeCompare(b)),
-    [endDate, history, startDate, today],
+    [endDate, observations, startDate, today],
   );
   const observationComparison = useMemo(() => {
     if (!routeCompareFrom || !routeCompareTo) return null;
@@ -385,7 +399,7 @@ export function AssetTrendsPanel() {
             <Kpi label="资产变化率" value={percent(trend?.kpis.changeRate ?? null)} detail="不是投资回报率" tone={(trend?.kpis.changeRate ?? 0) >= 0 ? 'up' : 'down'} />
           </div>
           <Card className="p-4">
-            {!invalidRange && chartPoints.length > 0 ? (
+            {!invalidRange && (chartPoints.length > 0 || inferred.length > 0) ? (
               <AssetTrendChart
                 series={displaySeries}
                 tableSeries={detailedSeries}
@@ -402,14 +416,22 @@ export function AssetTrendsPanel() {
               <span>记录均值：{money(trend?.kpis.mean ?? null)}</span>
               {trend?.kpis.baselineOutsideRange && <span>起点采用区间外最近记录</span>}
             </div>
+            {!!trend?.conflicts.length && (
+              <div role="status" className="mt-3 space-y-1 rounded border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                <p>同日快照冲突，相关日期已从主曲线及指标排除。</p>
+                {trend.conflicts.map((item) => (
+                  <p key={item.date}>{item.date} · {item.observations.map((point) => `${historySourceText(point.source)} ${money(point.totalAmount)}`).join(' / ')}</p>
+                ))}
+              </div>
+            )}
             {selectedDate && (
               <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium">{selectedDate} · {selectedRaw ? '真实历史快照' : '图表缺口标记'}</span>
+                  <span className="font-medium">{selectedDate} · {selectedConflict ? '同日快照冲突' : selectedRaw ? '历史快照' : '无有效日快照'}</span>
                   <Button size="sm" variant="outline" onClick={() => navigate({ tab: 'history', historyDate: selectedDate })}>打开历史记录</Button>
                 </div>
                 <p className="mt-1 text-xs text-slate-500">
-                  {selectedRaw ? `${historySourceText(selectedRaw.source)} · 相对上一真实记录 ${money(selectedDelta)}` : '该日期没有有效历史快照，不能推算当日余额。'}
+                  {selectedConflict ? '当天来源与金额已列在冲突清单。' : selectedRaw ? `${historySourceText(selectedRaw.source)} · ${money(selectedRaw.totalAmount)} · 相对上一真实记录 ${money(selectedDelta)}` : '该日期缺少有效历史快照。'}
                 </p>
               </div>
             )}

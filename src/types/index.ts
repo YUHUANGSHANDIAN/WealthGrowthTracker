@@ -132,6 +132,21 @@ export interface ReportVerificationEvidence {
   endDate: string;
 }
 
+export interface ReportPeriodDateProvenance {
+  anchorDate: string;
+  periodType: 'weekly' | 'yearly';
+  rule: 'iso-week-sunday' | 'calendar-year-jan-01';
+  reason: string;
+  source: 'user-rule';
+  inferredAt: string;
+}
+
+export interface ReportVerificationReview {
+  checkedAt: string;
+  source: 'local-history';
+  outcome: 'insufficient-evidence' | 'snapshot-conflict';
+}
+
 /** References identify locally authorized facts; they never include credentials. */
 export interface ReportContextReference {
   factId: string;
@@ -254,6 +269,8 @@ export interface FinancialReport {
   assetComposition?: ReportAssetComposition;
   /** 报告数据快照截止日期（YYYY-MM-DD）：该周期最后一条有效历史记录的日期。 */
   dataAsOf?: string;
+  /** Inferred period anchor. Kept separate from the observed snapshot date. */
+  periodDateProvenance?: ReportPeriodDateProvenance;
   /** 报告生成来源（区分正常生成 / 旧版文本导入 / 旧版图片导入 / 历史补月报）。 */
   generationSource?: ReportGenerationSource;
   /** 资产构成警告（如旧版未保存父子映射，仅能显示扁平结构）。 */
@@ -264,6 +281,7 @@ export interface FinancialReport {
   integrityStatus?: ReportIntegrityStatus;
   // Schema 5: evidence and AI annotations remain distinct from financial facts.
   verificationEvidence?: ReportVerificationEvidence;
+  verificationReview?: ReportVerificationReview;
   contextReferences?: ReportContextReference[];
   aiAnnotationMetadata?: ReportAIAnnotationMetadata[];
   /** 旧来源原始元数据（如旧图片打印的日期范围/标题/生成时间），仅供审计，不作为 canonical 周期。 */

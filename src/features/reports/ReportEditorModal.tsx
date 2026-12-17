@@ -4,7 +4,7 @@ import { Button } from '../../components/ui/primitives';
 import { TextField, MoneyField, SelectField, TextArea } from '../../components/ui/form';
 import { formatCNY, round2 } from '../../utils/money';
 import type { FinancialReport, Channel, SubChannel, ReportRepairAudit } from '../../types';
-import { canonicalWeeklyPeriod } from '../../utils/isoWeek';
+import { canonicalWeeklyPeriod, isValidIsoWeek } from '../../utils/isoWeek';
 import { monthStart, monthEnd, yearStart, yearEnd, pad2 } from '../../utils/date';
 import { buildAssetComposition, buildChannelDetails } from './normalize';
 import { diffReportFields, buildManualEditAudit } from '../../utils/reportEdit';
@@ -30,7 +30,7 @@ export function ReportEditorModal({ report, onClose, onSave }: {
   const [tab, setTab] = useState<Tab>('basic');
   const [titleMode, setTitleMode] = useState<FinancialReport['titleMode']>(report.titleMode ?? 'auto');
   const [customTitle, setCustomTitle] = useState(report.customTitle ?? '');
-  const [dataAsOf, setDataAsOf] = useState(report.dataAsOf ?? report.endDate);
+  const [dataAsOf, setDataAsOf] = useState(report.dataAsOf ?? '');
   const [tags, setTags] = useState((report.tags ?? []).join(', '));
   const [summary, setSummary] = useState(report.customSummary ?? '');
   const [reason, setReason] = useState('');
@@ -66,6 +66,8 @@ export function ReportEditorModal({ report, onClose, onSave }: {
   const totalMismatch = channels.length > 0 && round2(totalAmount) !== round2(channelSum);
 
   /** 由当前周期选择构造编辑后的报告。 */
+  const validWeek = report.reportType !== 'weekly' || isValidIsoWeek(periodYear, periodWeek);
+
   function buildEdited(): FinancialReport {
     let startDate = report.startDate;
     let endDate = report.endDate;
@@ -78,6 +80,7 @@ export function ReportEditorModal({ report, onClose, onSave }: {
     let year = report.year;
 
     if (report.reportType === 'weekly') {
+      if (!validWeek) return report;
       const c = canonicalWeeklyPeriod({ isoWeekYear: periodYear, isoWeek: periodWeek });
       startDate = c.startDate; endDate = c.endDate; periodKey = c.periodKey; standardTitle = c.standardTitle;
       isoWeek = c.isoWeek; isoWeekYear = c.isoWeekYear; weekNumber = c.isoWeek; year = c.isoWeekYear;
@@ -98,7 +101,8 @@ export function ReportEditorModal({ report, onClose, onSave }: {
       customTitle: titleMode === 'custom' ? customTitle.trim() : undefined,
       title: titleMode === 'custom' && customTitle.trim() ? customTitle.trim() : standardTitle,
       standardTitle,
-      startDate, endDate, periodKey, dataAsOf, year,
+      startDate, endDate, periodKey, dataAsOf: dataAsOf || undefined, year,
+      periodDateProvenance: periodKey === report.periodKey ? report.periodDateProvenance : undefined,
       ...(isoWeek !== undefined ? { isoWeek } : {}),
       ...(isoWeekYear !== undefined ? { isoWeekYear } : {}),
       ...(weekNumber !== undefined ? { weekNumber } : {}),
@@ -134,7 +138,7 @@ export function ReportEditorModal({ report, onClose, onSave }: {
   const draftBaseline = useMemo(() => ({
     titleMode: report.titleMode ?? 'auto',
     customTitle: report.customTitle ?? '',
-    dataAsOf: report.dataAsOf ?? report.endDate,
+    dataAsOf: report.dataAsOf ?? '',
     tags: (report.tags ?? []).join(', '),
     summary: report.customSummary ?? '',
     periodYear: report.isoWeekYear ?? report.year ?? new Date(report.endDate).getFullYear(),
@@ -218,7 +222,7 @@ export function ReportEditorModal({ report, onClose, onSave }: {
     <Modal open onClose={requestClose} title="高级编辑报告" size="lg"
       footer={<>
         <Button variant="ghost" disabled={saving} onClick={requestClose}>取消</Button>
-        <Button disabled={saving} onClick={save}>预览修改</Button>
+        <Button disabled={saving || !validWeek} onClick={save}>预览修改</Button>
       </>}>
       <div className="space-y-4">
         <DraftStatusBar
@@ -245,6 +249,7 @@ export function ReportEditorModal({ report, onClose, onSave }: {
               {report.reportType === 'weekly' && <TextField label="ISO 周编号" type="number" value={String(periodWeek)} onChange={(e) => setPeriodWeek(Number(e.target.value))} />}
               {report.reportType === 'monthly' && <TextField label="月份" type="number" value={String(periodMonth)} onChange={(e) => setPeriodMonth(Number(e.target.value))} />}
             </div>
+            {!validWeek && <p role="alert" className="text-sm text-red-600">该 ISO 年没有所选周次。</p>}
             <p className="text-xs text-slate-400">周期：{edited.startDate} ~ {edited.endDate}（{edited.periodKey}）</p>
             <TextField label="数据截至（Data As Of）" type="date" value={dataAsOf} onChange={(e) => setDataAsOf(e.target.value)} />
             <TextField label="标签（逗号分隔）" value={tags} onChange={(e) => setTags(e.target.value)} />

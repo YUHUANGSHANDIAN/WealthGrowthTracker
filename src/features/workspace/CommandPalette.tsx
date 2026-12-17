@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { reportDateSummary } from '../reports/reportDates';
 import { useAppStore } from '../../store/appStore';
 import { useNavigationStore, type Route, type TabId } from '../../store/navigationStore';
 import { Modal } from '../../components/ui/Modal';
@@ -62,7 +63,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       all.push({
         key: `report:${report.id}`,
         label: report.title,
-        detail: `财务报告 · ${report.startDate} — ${report.endDate} · 数据截至 ${report.dataAsOf ?? report.endDate}`,
+        detail: `财务报告 · ${report.startDate} — ${report.endDate} · ${reportDateSummary(report)}`,
         route: { tab: 'reports', reportId: report.id, reportMode: 'read' },
       });
     }

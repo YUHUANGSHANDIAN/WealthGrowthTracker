@@ -28,6 +28,13 @@ function weeklyReport(partial: Partial<FinancialReport>): FinancialReport {
 }
 
 describe('ISO 8601 Week Domain', () => {
+  it('rejects nonexistent weeks and calendar dates', () => {
+    expect(isoWeekRange(2020, 53)).toEqual({ startDate: '2020-12-28', endDate: '2021-01-03' });
+    expect(() => isoWeekRange(2021, 53)).toThrow('ISO 周次无效');
+    expect(parseWeeklyPeriodKey('weekly:2021-W53')).toBeNull();
+    expect(parseWeeklyTitle('2021年第53周周度财务报告')).toBeNull();
+    expect(isoWeekOfDate('2021-02-29')).toBeNull();
+  });
   it('日期 → ISO 周（含 W01/W53/跨年）', () => {
     expect(isoWeekOfDate('2021-01-01')).toEqual({ isoWeekYear: 2020, isoWeek: 53 });
     expect(isoWeekOfDate('2024-12-30')).toEqual({ isoWeekYear: 2025, isoWeek: 1 });

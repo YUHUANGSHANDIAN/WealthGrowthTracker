@@ -1,4 +1,5 @@
 import type { FinancialReport } from '../types';
+import { reportDates, reportDateSummary } from '../features/reports/reportDates';
 import { getLevelByTheme } from '../constants/levels';
 import { CHANNEL_TERMS } from '../constants/channelTerms';
 import {
@@ -113,12 +114,17 @@ export function buildReportSvg(
 
   const badge = `<g><rect x="${W - 40 - 150}" y="34" width="150" height="34" rx="17" fill="${pal.surface}"/><rect x="${W - 40 - 150}" y="34" width="150" height="34" rx="17" fill="none" stroke="${pal.border}"/><text x="${W - 40 - 75}" y="56" font-size="14" font-weight="600" text-anchor="middle" fill="${pal.primary}">🏆 ${esc(levelText)}</text></g>`;
 
-  const period = `${esc(report.startDate)} ~ ${esc(report.endDate)}${report.dataAsOf ? ` · 数据截至 ${esc(report.dataAsOf)}` : ''}`;
+  const dates = reportDates(report);
+  const period = `${esc(dates.startDate)} ~ ${esc(dates.endDate)}`;
+  const state = reportDateSummary(report);
+  const evidence = `${dates.evidence} · 生成 ${dates.generatedAt.slice(0, 10)}${dates.updatedAt ? ' · 更新 ' + dates.updatedAt.slice(0, 10) : ''}`;
 
   // —— 标题 + 周期 ——
   const titleBlock = `
   <text x="40" y="${template === 'compact' ? 150 : 170}" font-size="${template === 'compact' ? 26 : 34}" font-weight="700" fill="${pal.ink}">${esc(report.title)}</text>
-  <text x="40" y="${template === 'compact' ? 178 : 204}" font-size="15" fill="${pal.muted}">${period}</text>`;
+  <text x="40" y="${template === 'compact' ? 175 : 200}" font-size="14" fill="${pal.muted}">${period}</text>
+  <text x="40" y="${template === 'compact' ? 197 : 224}" font-size="13" fill="${pal.muted}">${esc(state)}</text>
+  <text x="40" y="${template === 'compact' ? 216 : 247}" font-size="12" fill="${pal.muted}">${esc(evidence)}</text>`;
 
   // —— 核心 KPI ——
   const totalLabelY = template === 'compact' ? 250 : 290;

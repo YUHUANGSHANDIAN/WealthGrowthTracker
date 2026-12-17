@@ -1,4 +1,5 @@
-import type { FinancialReport, ReportVerificationEvidence } from '../../types';
+import type { FinancialReport, HistoryPoint, ReportVerificationEvidence } from '../../types';
+import { canonicalJson } from '../../utils/canonicalHash';
 import { totalAssets } from '../../utils/channels';
 import { round2 } from '../../utils/money';
 
@@ -18,12 +19,27 @@ export function reportFacts(report: FinancialReport): string {
   });
 }
 
-export function hasValidReportEvidence(report: FinancialReport): boolean {
+export function matchesReportSnapshot(report: FinancialReport, point: HistoryPoint): boolean {
+  return Number.isFinite(report.totalAmount) && Number.isFinite(point.totalAmount)
+    && Math.abs(point.totalAmount - report.totalAmount) < 0.005
+    && Boolean(report.channels?.length)
+    && canonicalJson(point.channels ?? []) === canonicalJson(report.channels);
+}
+
+export function reportSnapshotOutcome(report: FinancialReport, history: readonly HistoryPoint[]): 'matched' | 'missing' | 'conflict' {
+  if (!report.dataAsOf) return 'missing';
+  const observations = history.filter((point) => point.date === report.dataAsOf);
+  if (observations.length === 0) return 'missing';
+  return observations.every((point) => matchesReportSnapshot(report, point)) ? 'matched' : 'conflict';
+}
+
+export function hasValidReportEvidence(report: FinancialReport, history?: readonly HistoryPoint[]): boolean {
   const evidence = (report as EvidencedReport).verificationEvidence;
   return !!evidence && evidence.kind === 'snapshot-reconciliation' && evidence.facts === reportFacts(report)
     && evidence.endDate === report.dataAsOf && !!report.channels
     && round2(totalAssets(report.channels)) === round2(report.totalAmount)
-    && Number.isFinite(report.previousTotalAmount);
+    && Number.isFinite(report.previousTotalAmount)
+    && (history === undefined || reportSnapshotOutcome(report, history) === 'matched');
 }
 
 /**
@@ -32,6 +48,7 @@ export function hasValidReportEvidence(report: FinancialReport): boolean {
  */
 export function buildReportVerificationEvidence(
   report: FinancialReport,
+  history: readonly HistoryPoint[],
   checkedAt?: string,
 ): ReportVerificationEvidence | null {
   if (!['normal', 'historical-backfill'].includes(report.generationSource ?? 'normal')
@@ -39,7 +56,8 @@ export function buildReportVerificationEvidence(
     || !report.channels
     || report.channels.length === 0
     || !Number.isFinite(report.previousTotalAmount)
-    || round2(totalAssets(report.channels)) !== round2(report.totalAmount)) {
+    || round2(totalAssets(report.channels)) !== round2(report.totalAmount)
+    || reportSnapshotOutcome(report, history) !== 'matched') {
     return null;
   }
   return {

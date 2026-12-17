@@ -29,9 +29,26 @@ describe('报告快照验证证据', () => {
       verificationEvidence: undefined,
       integrityStatus: 'needs-review' as const,
     };
-    const normalized = normalizeFinancialReport(legacy, history, { issueEvidence: true });
+    const normalized = normalizeFinancialReport(legacy, [
+      ...history,
+      { date: '2026-12-15', totalAmount: 100, channels },
+    ], { issueEvidence: true });
     expect(normalized.integrityStatus).toBe('verified');
     expect(hasValidReportEvidence(normalized)).toBe(true);
+  });
+
+  it('does not verify a report against a conflicting or absent source snapshot', () => {
+    const report = generateReport(history, 'monthly', '2026-12-15', channels, '2026-12-15');
+    const unverified = { ...report, verificationEvidence: undefined, integrityStatus: 'needs-review' as const };
+    const otherChannels = [{ ...channels[0]!, id: 'other' }];
+    const conflict = { date: '2026-12-15', totalAmount: 100, channels: otherChannels };
+    const match = { date: '2026-12-15', totalAmount: 100, channels };
+    for (const snapshots of [history, [...history, conflict], [...history, match, conflict], [...history, conflict, match]]) {
+      const normalized = normalizeFinancialReport(unverified, snapshots, { issueEvidence: true });
+      expect(normalized.integrityStatus).toBe('needs-review');
+      expect(normalized.verificationEvidence).toBeUndefined();
+    }
+    expect(normalizeFinancialReport(report, [conflict]).integrityStatus).toBe('needs-review');
   });
 
   it('渠道合计与报告总额冲突时不得伪造验证证据', () => {

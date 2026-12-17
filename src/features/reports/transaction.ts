@@ -5,6 +5,7 @@ import { todayString } from '../../utils/date';
 import { buildManualEditAudit, diffReportFields, type FieldDiff } from '../../utils/reportEdit';
 import { overwriteHistoryPoint } from '../../utils/history';
 import { round2 } from '../../utils/money';
+import { isHistoryDate } from '../history/historyView';
 import { generateReport, periodRange } from './generate';
 import { buildAssetComposition, buildChannelDetails, normalizeFinancialReport, periodKeyOf, topChannelsFrom } from './normalize';
 
@@ -72,6 +73,7 @@ export function prepareReportGeneration(s: ReportTransactionState, reportType: R
   const previous = s.reports.find((r) => key(r) === key(report));
   if (previous) {
     report = { ...report, titleMode: previous.titleMode, customTitle: previous.customTitle, title: previous.titleMode === 'custom' && previous.customTitle ? previous.customTitle : report.title, tags: previous.tags, customSummary: previous.customSummary, archiveNote: previous.archiveNote, isArchived: previous.isArchived, archivedAt: previous.archivedAt, repairAudit: previous.repairAudit, fieldProvenance: previous.fieldProvenance };
+    if (previous.periodDateProvenance) report.periodDateProvenance = previous.periodDateProvenance;
     if (financialIdentity(previous) !== financialIdentity(report)) conflicts.push({ kind: 'period', label: `更新 ${key(report)} 的报告`, existing: previous });
   }
   return finish(s, 'generate', report, history, previous, conflicts, previous ? diffReportFields(previous, report) : [], nowIso);
@@ -96,6 +98,9 @@ export function prepareReportEdit(s: ReportTransactionState, id: string, edited:
   const original = s.reports.find((r) => r.id === id);
   if (!original) throw new Error('报告已被删除，请重新打开');
   const report = refreshReportDerived({ ...edited, id });
+  if (report.dataAsOf !== undefined && (!isHistoryDate(report.dataAsOf) || report.dataAsOf > report.endDate)) {
+    throw new Error('数据截至须为有效日期且不能晚于报告周期结束日');
+  }
   const diffs = diffReportFields(original, report);
   report.repairAudit = [...(original.repairAudit ?? []), ...buildManualEditAudit(original, report, opts.reason ?? '手动编辑报告')];
   const conflicts: ReportConflict[] = [];

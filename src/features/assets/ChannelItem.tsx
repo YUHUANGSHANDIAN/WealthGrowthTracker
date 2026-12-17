@@ -151,7 +151,8 @@ export function ChannelItem({
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm text-slate-700">{sub.name}</span>
-                  {(classificationForChannel(classifications, sub.id) || productClassifications(classifications, sub.id).length > 0) && (
+                  {!(sub.id === 'alipay_gold' && classificationForChannel(classifications, sub.id)?.productKind === 'bank-gold-accumulation') &&
+                    (classificationForChannel(classifications, sub.id) || productClassifications(classifications, sub.id).length > 0) && (
                     <span className="block truncate text-[10px] text-slate-400">
                       {[
                         productKindLabel(classificationForChannel(classifications, sub.id)?.productKind ?? 'other'),
