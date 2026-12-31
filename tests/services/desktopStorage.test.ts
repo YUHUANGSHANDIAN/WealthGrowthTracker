@@ -60,6 +60,90 @@ describe('桌面文件存储', () => {
     fs = new MemFS();
   });
 
+  it('队列检查或普通刷新不能覆盖另一个已保存的账本', async () => {
+    const adapter = new DesktopFileStorageAdapter(fs);
+    await adapter.setItems([{ key: 'id', value: 'A' }]);
+    const changed = JSON.parse(fs.files.get(STATE_PATH)!);
+    changed.payload.id = 'B';
+    changed.revision += 1;
+    const bytes = JSON.stringify(changed);
+    fs.files.set(STATE_PATH, bytes);
+    await expect(adapter.assertCurrentDisk()).rejects.toThrow('磁盘账本已变化');
+    await expect(adapter.setItems([{ key: 'report_projection_queue', value: '{}' }])).rejects.toThrow();
+    expect(fs.files.get(STATE_PATH)).toBe(bytes);
+  });
+
+  it('退出刷新与编辑在原子替换期间排队，不能把旧内存重新写回', async () => {
+    const adapter = new DesktopFileStorageAdapter(fs);
+    await adapter.setItems([{ key: 'financial_reports', value: '[]' }]);
+    const rename = fs.rename.bind(fs);
+    let unblock!: () => void;
+    let started!: () => void;
+    const hold = new Promise<void>(resolve => { unblock = resolve; });
+    const renaming = new Promise<void>(resolve => { started = resolve; });
+    fs.rename = async (source, destination) => { started(); await hold; await rename(source, destination); };
+    const insert = adapter.commitReportBatch([{ key: 'financial_reports', value: '[1]' }], () => {});
+    await renaming;
+    const unload = adapter.drain();
+    await Promise.resolve();
+    unblock();
+    await Promise.all([insert, unload]);
+    const disk = JSON.parse(fs.files.get(STATE_PATH)!);
+    expect(disk.payload.financial_reports).toBe('[1]');
+    expect(disk.revision).toBe(2);
+  });
+
+  it('自动保存失败后不能由下一次 flush 偷写入候选报告', async () => {
+    const adapter = new DesktopFileStorageAdapter(fs);
+    await adapter.setItems([{ key: 'financial_reports', value: '[]' }]);
+    const before = fs.files.get(STATE_PATH);
+    const rename = fs.rename.bind(fs);
+    fs.rename = async () => { throw new Error('disk full'); };
+    await expect(adapter.commitReportBatch([{ key: 'financial_reports', value: '[1]' }], () => {})).rejects.toThrow();
+    fs.rename = rename;
+    await adapter.drain();
+    expect(await adapter.getItem('financial_reports')).toBe('[]');
+    expect(fs.files.get(STATE_PATH)).toBe(before);
+  });
+
+  it('原子替换已成功但回执丢失时，以磁盘读回为准，重启后报告和队列一致', async () => {
+    const adapter = new DesktopFileStorageAdapter(fs);
+    await adapter.setItems([{ key: 'financial_reports', value: '[]' }]);
+    const rename = fs.rename.bind(fs);
+    fs.rename = async (source, destination) => { await rename(source, destination); throw new Error('ack lost'); };
+    await adapter.commitReportBatch([
+      { key: 'financial_reports', value: '[1]' },
+      { key: 'report_projection_queue', value: '{"indexPending":true}' },
+      { key: 'data_revision', value: '7' },
+    ], () => {});
+    const restarted = new DesktopFileStorageAdapter(fs);
+    expect(await restarted.getItem('financial_reports')).toBe('[1]');
+    expect(await restarted.getItem('report_projection_queue')).toBe('{"indexPending":true}');
+    expect(await restarted.getItem('data_revision')).toBe('7');
+    expect(JSON.parse(fs.files.get(STATE_PATH)!).revision).toBe(2);
+  });
+
+  it('自动报告在锁内检查磁盘指纹、备份与最后一次草稿保护', async () => {
+    const adapter = new DesktopFileStorageAdapter(fs);
+    await adapter.setItems([{ key: 'id', value: 'A' }]);
+    const current = fs.files.get(STATE_PATH)!;
+    const candidate = [{ key: 'id', value: 'C' }];
+    const change = JSON.parse(current);
+    change.payload.id = 'B';
+    fs.files.set(STATE_PATH, JSON.stringify(change));
+    await expect(adapter.commitReportBatch(candidate, () => {})).rejects.toThrow('账本已变化');
+    expect(JSON.parse(fs.files.get(STATE_PATH)!).payload.id).toBe('B');
+    fs.files.set(STATE_PATH, current);
+    let passes = 0;
+    await expect(adapter.commitReportBatch(candidate, () => {
+      if (++passes === 2) throw new Error('draft');
+    })).rejects.toThrow('draft');
+    adapter.manager.backupNow = async () => null;
+    await expect(adapter.commitReportBatch(candidate, () => {})).rejects.toThrow('备份');
+    expect(fs.files.get(STATE_PATH)).toBe(current);
+    expect(await adapter.getItem('id')).toBe('A');
+  });
+
   it('状态字节未变化时不重复创建等大的备份，变化后才新建', async () => {
     const adapter = new DesktopFileStorageAdapter(fs);
     await adapter.setItem('foo', 'bar');
