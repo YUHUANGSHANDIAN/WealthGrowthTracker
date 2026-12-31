@@ -4,6 +4,7 @@ import { useWorkspaceStore } from './store/workspaceStore';
 import { applyAppearance } from './utils/appearance';
 import { CommandPalette } from './features/workspace/CommandPalette';
 import { OverviewPanel } from './features/dashboard/OverviewPanel';
+import { useReportSchedule } from './hooks/useReportSchedule';
 import { useAppStore } from './store/appStore';
 import { useNavigationStore, initNavigation, sectionForTab } from './store/navigationStore';
 import { storageService } from './services/storage';
@@ -37,6 +38,7 @@ const LotteryPanel=lazy(()=>import('./features/lottery/LotteryPanel').then(m=>({
 const DataPanel=lazy(()=>import('./features/data/DataPanel').then(m=>({default:m.DataPanel})));
 function PanelFallback(){return <div className="flex items-center justify-center py-20 text-slate-400"><Spinner className="h-5 w-5 mr-2"/>加载中…</div>;}
 export default function App(){
+ useReportSchedule();
  const hydrated=useAppStore(s=>s.hydrated);const hydrate=useAppStore(s=>s.hydrate);const channels=useAppStore(s=>s.channels);const locked=useAppStore(s=>s.locked);const follow=useAppStore(s=>s.appearance.followWealthTheme);const appearance=useAppStore(s=>s.appearance);
  const tab=useNavigationStore(s=>s.tab);const financeTaskKind=useNavigationStore(s=>s.financeTaskKind);const settingsSection=useNavigationStore(s=>s.settingsSection);const navigate=useNavigationStore(s=>s.navigate);const collapsed=useWorkspaceStore(s=>s.collapsed);const amountsHidden=useWorkspaceStore(s=>s.amountsHidden);const togglePrivacy=useWorkspaceStore(s=>s.togglePrivacy);const toggleSidebar=useWorkspaceStore(s=>s.toggleSidebar);
  const mainSection=sectionForTab(tab);const mainNav=MAIN_NAV_ITEMS.find(item=>item.id===mainSection)??MAIN_NAV_ITEMS[0]!;const secondaryItems=SECONDARY_NAV_ITEMS[mainSection];

@@ -21,6 +21,9 @@ export interface ReportIndexEntry {
   endDate: string;
   dataAsOf: string;
   periodAnchor: string;
+  source: string;
+  observedAt: string;
+  dueAt: string;
   generatedAt: string;
   integrity: string;
   evidence: string;
@@ -54,10 +57,10 @@ export function buildReportIndex(reports: FinancialReport[]): { version: number;
 
 /** CSV 索引（报告列表导出）。 */
 export function buildReportsIndexCsv(reports: FinancialReport[]): { header: string[]; rows: (string | number)[][] } {
-  const header = ['reportId', 'periodKey', 'type', 'title', 'createdAt', 'updatedAt', 'revision', 'relativePath', 'schemaVersion', 'startDate', 'endDate', 'dataAsOf', 'periodAnchor', 'generatedAt', 'integrity', 'evidence'];
+  const header = ['reportId', 'periodKey', 'type', 'title', 'createdAt', 'updatedAt', 'revision', 'relativePath', 'schemaVersion', 'startDate', 'endDate', 'dataAsOf', 'periodAnchor', 'generatedAt', 'integrity', 'evidence', 'source', 'observedAt', 'dueAt'];
   const rows = reports.map((r) => {
     const e = reportIndexEntry(r);
-    return [e.reportId, e.periodKey, e.type, e.title, e.createdAt, e.updatedAt, e.revision, e.relativePath, e.schemaVersion, e.startDate, e.endDate, e.dataAsOf, e.periodAnchor, e.generatedAt, e.integrity, e.evidence];
+    return [e.reportId, e.periodKey, e.type, e.title, e.createdAt, e.updatedAt, e.revision, e.relativePath, e.schemaVersion, e.startDate, e.endDate, e.dataAsOf, e.periodAnchor, e.generatedAt, e.integrity, e.evidence, e.source, e.observedAt, e.dueAt];
   });
   return { header, rows };
 }

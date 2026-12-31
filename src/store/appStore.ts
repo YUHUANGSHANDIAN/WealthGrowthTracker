@@ -500,13 +500,13 @@ export const useAppStore = create<AppState>()((rawSet, get) => {
         await writeReportProjection(queue, reports, manager);
         if (get().reportProjectionQueue.generation === queue.generation) {
           rawSet({ reportProjectionQueue: { ...emptyProjectionQueue(), generation: queue.generation } });
-          persist();
+          persist([STORAGE_KEYS.reportProjectionQueue]);
           await storageService.flush();
         }
       } catch {
         if (get().reportProjectionQueue.generation === queue.generation) {
           rawSet({ reportProjectionQueue: { ...queue, attempts: queue.attempts + 1, lastError: '报告文件同步失败。主数据已保留，请检查存储目录权限后重试。' } });
-          persist();
+          persist([STORAGE_KEYS.reportProjectionQueue]);
           await storageService.flush();
         }
         get().pushToast('主数据已保存，报告文件等待同步，可在数据中心重试', 'error');
@@ -1793,7 +1793,49 @@ export function beginLedgerMaintenance(label: string): () => void {
   };
 }
 
+// A verified insert has already been persisted with its revision and projection queue.
+let committedReports: FinancialReport[] | undefined;
+
+export async function commitScheduledProposal(proposal: ReportProposal, guard: () => void): Promise<void> {
+  const base = useAppStore.getState();
+  if (!base.maintenanceLabel) throw new Error('未取得维护锁');
+  const confirmed = confirmReportProposal({ ...base, baseRevision: base.dataRevision }, proposal);
+  const { report, reports } = confirmed;
+  if (!confirmed.changed || !report.automaticSource || reports.length !== base.reports.length + 1 ||
+      reports[0]?.id !== report.id || base.reports.some(r => r.id === report.id) ||
+      JSON.stringify(reports.slice(1)) !== JSON.stringify(base.reports) ||
+      JSON.stringify(confirmed.history) !== JSON.stringify(base.history)) throw new Error('自动补报只允许新增缺失周期');
+  validateLedgerShape(null, reports);
+  const reportRevisions = await appendReportSnapshot(base.reportRevisions, report, 'generated', base.dataRevision);
+  const reportProjectionQueue = storageService.getDesktopManager()
+    ? enqueueReportProjection(base.reportProjectionQueue, base.reports, reports)
+    : base.reportProjectionQueue;
+  const dataRevision = base.dataRevision + 1;
+  if (!Number.isSafeInteger(dataRevision)) throw new Error('业务修订号已达上限');
+  const entries = [
+    { key: STORAGE_KEYS.financialReports, value: JSON.stringify(reports) },
+    { key: STORAGE_KEYS.reportRevisions, value: JSON.stringify(reportRevisions) },
+    { key: STORAGE_KEYS.reportProjectionQueue, value: JSON.stringify(reportProjectionQueue) },
+    { key: STORAGE_KEYS.dataRevision, value: JSON.stringify(dataRevision) },
+  ];
+  const check = () => {
+    guard();
+    const current = useAppStore.getState();
+    if (current.maintenanceLabel !== base.maintenanceLabel || current.workspaceDrafts !== base.workspaceDrafts ||
+        current.reportRevisions !== base.reportRevisions || current.reportProjectionQueue !== base.reportProjectionQueue) {
+      throw new Error('报告或草稿已变化');
+    }
+    confirmReportProposal({ ...current, baseRevision: current.dataRevision }, proposal);
+  };
+  await storageService.commitReportBatch(entries, check);
+  committedReports = reports;
+  try {
+    useAppStore.setState({ reports, reportRevisions, reportProjectionQueue, dataRevision });
+  } finally { committedReports = undefined; }
+}
+
 useAppStore.subscribe((state, previous) => {
+  if (state.reports === committedReports) return;
   const protectedDataChanged = state.channels !== previous.channels
     || state.history !== previous.history
     || state.reports !== previous.reports

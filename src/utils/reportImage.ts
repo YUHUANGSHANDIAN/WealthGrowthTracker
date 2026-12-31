@@ -1,5 +1,6 @@
 import type { FinancialReport } from '../types';
 import { reportDates, reportDateSummary } from '../features/reports/reportDates';
+import { isCarriedReport } from '../features/reports/evidence';
 import { getLevelByTheme } from '../constants/levels';
 import { CHANNEL_TERMS } from '../constants/channelTerms';
 import {
@@ -98,8 +99,10 @@ export function buildReportSvg(
   const pal = paletteOf(report);
   if (legacyThemeColor) pal.primary = legacyThemeColor;
 
-  const baselineUnknown = report.baselineStatus === 'unknown' || report.previousTotalAmount === undefined;
+  const carried = isCarriedReport(report);
+  const baselineUnknown = carried || report.baselineStatus === 'unknown' || report.previousTotalAmount === undefined;
   const change = privacyChange(report.changeAmount, report.changePercentage, privacy);
+  if (report.previousTotalAmount === 0) change.pct = '变化率未知';
   const totalText = privacyAmount(report.totalAmount, privacy) ?? '';
   const prevText = baselineUnknown ? null : privacyAmount(report.previousTotalAmount!, privacy);
   const levelText = report.wealthLevelName ?? '—';
@@ -132,7 +135,7 @@ export function buildReportSvg(
   const totalFont = template === 'compact' ? 48 : 64;
 
   const kpi = `
-  <text x="40" y="${totalLabelY}" font-size="15" fill="${pal.muted}">期末总资产</text>
+  <text x="40" y="${totalLabelY}" font-size="15" fill="${pal.muted}">${carried ? '沿用总资产' : '期末总资产'}</text>
   <text x="40" y="${totalValueY}" font-size="${totalFont}" font-weight="700" fill="${pal.ink}">${esc(totalText)}</text>
   <text x="40" y="${totalValueY + 34}" font-size="18" font-weight="600" fill="${changeColor(report.changeAmount)}">${baselineUnknown ? '变化未知' : `${privacy !== 'percentage-only' ? `${esc(change.amount ?? '')}  ` : ''}${esc(change.pct)}`}</text>`;
 
@@ -140,9 +143,10 @@ export function buildReportSvg(
   let stats = '';
   if (template !== 'compact') {
     const prev = prevText ?? '—';
-    const max = privacyAmount(report.reportType === 'weekly' ? report.weeklyMax ?? report.totalAmount : report.reportType === 'monthly' ? report.monthlyMax ?? report.totalAmount : report.yearlyMax ?? report.totalAmount, privacy);
-    const min = privacyAmount(report.reportType === 'weekly' ? report.weeklyMin ?? report.totalAmount : report.reportType === 'monthly' ? report.monthlyMin ?? report.totalAmount : report.yearlyMin ?? report.totalAmount, privacy);
-    const avg = privacyAmount(report.reportType === 'weekly' ? report.weeklyAvg ?? report.totalAmount : report.reportType === 'monthly' ? report.monthlyAvg ?? report.totalAmount : report.yearlyAvg ?? report.totalAmount, privacy);
+    const statistic = (value?: number) => carried || value === undefined ? null : privacyAmount(value, privacy);
+    const max = statistic(report.reportType === 'weekly' ? report.weeklyMax : report.reportType === 'monthly' ? report.monthlyMax : report.yearlyMax);
+    const min = statistic(report.reportType === 'weekly' ? report.weeklyMin : report.reportType === 'monthly' ? report.monthlyMin : report.yearlyMin);
+    const avg = statistic(report.reportType === 'weekly' ? report.weeklyAvg : report.reportType === 'monthly' ? report.monthlyAvg : report.yearlyAvg);
 
     const cards = [
       { label: '期初总资产', value: baselineUnknown ? '未知' : prev ?? '—' },

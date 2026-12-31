@@ -6,6 +6,9 @@ import { buildManualEditAudit, diffReportFields, type FieldDiff } from '../../ut
 import { overwriteHistoryPoint } from '../../utils/history';
 import { round2 } from '../../utils/money';
 import { isHistoryDate } from '../history/historyView';
+import { automaticReportPlan } from './automaticReport';
+import { reportFacts } from './evidence';
+import { scheduleReportKey, type ScheduleTarget } from './schedule';
 import { generateReport, periodRange } from './generate';
 import { buildAssetComposition, buildChannelDetails, normalizeFinancialReport, periodKeyOf, topChannelsFrom } from './normalize';
 
@@ -35,6 +38,23 @@ const key = (r: FinancialReport) => normalizeFinancialReport(r).periodKey ?? per
 // Proposals are ephemeral capabilities issued by prepare, never accepted as an
 // arbitrary deserialized state replacement (including from AI or imports).
 const issuedProposals = new WeakMap<ReportProposal, string>();
+
+export type AutomaticReportResult =
+  | { action: 'create'; reason: string; proposal: ReportProposal }
+  | { action: 'skip' | 'pending'; reason: string };
+
+/** Automatic runs may append one report only. Never filter or normalize previously saved records. */
+export function prepareAutomaticReport(s: ReportTransactionState, target: ScheduleTarget, nowIso: string): AutomaticReportResult {
+  const plan = automaticReportPlan(s, target, nowIso);
+  if (plan.action !== 'create') return plan;
+  const { report, reason } = plan;
+  const proposal = clone<ReportProposal>({
+    kind: 'generate', baseRevision: s.baseRevision, baseFingerprint: fingerprint(s),
+    history: s.history, reports: [report, ...s.reports], report, changed: true, conflicts: [], diffs: [],
+  });
+  issuedProposals.set(proposal, JSON.stringify(proposal));
+  return { action: 'create', proposal, reason };
+}
 
 function financialIdentity(r: FinancialReport): string {
   const facts: Partial<FinancialReport> = { ...r };
@@ -97,7 +117,13 @@ export function refreshReportDerived(edited: FinancialReport): FinancialReport {
 export function prepareReportEdit(s: ReportTransactionState, id: string, edited: FinancialReport, opts: { syncHistory?: boolean; reason?: string } = {}, nowIso = new Date().toISOString()): ReportProposal {
   const original = s.reports.find((r) => r.id === id);
   if (!original) throw new Error('报告已被删除，请重新打开');
-  const report = refreshReportDerived({ ...edited, id });
+  // Keep the original automatic observation in the previous revision only when a user changes its facts.
+  const replaced = original.automaticSource && reportFacts(original) !== reportFacts(edited);
+  const report = refreshReportDerived({
+    ...edited, id,
+    ...(replaced ? { automaticSource: undefined, verificationEvidence: undefined,
+      integrityStatus: 'needs-review' as const, generationSource: 'normal' as const } : {}),
+  });
   if (report.dataAsOf !== undefined && (!isHistoryDate(report.dataAsOf) || report.dataAsOf > report.endDate)) {
     throw new Error('数据截至须为有效日期且不能晚于报告周期结束日');
   }
@@ -110,7 +136,10 @@ export function prepareReportEdit(s: ReportTransactionState, id: string, edited:
   if (opts.syncHistory) {
     if (!report.dataAsOf || report.dataAsOf < report.startDate || report.dataAsOf > report.endDate) throw new Error('同步日期必须在报告周期内');
     const existing = history.find((p) => p.date === report.dataAsOf);
-    const snapshot: HistoryPoint = { ...existing, date: report.dataAsOf, totalAmount: report.totalAmount, channels: clone(report.channels), wealthLevel: report.wealthLevelName, source: 'manual', updatedAt: nowIso, timestamp: Date.parse(nowIso) };
+    const snapshot: HistoryPoint = { ...existing, date: report.dataAsOf, totalAmount: report.totalAmount, channels: clone(report.channels), wealthLevel: report.wealthLevelName, source: 'manual', updatedAt: nowIso, timestamp: Date.parse(nowIso),
+      ...(original.automaticSource ? { linkedReportId: original.id } : {}),
+      ...(original.automaticSource?.composition === 'estimated' ? { compositionSource: 'estimated' as const } : {}),
+    };
     if (existing && (existing.totalAmount !== snapshot.totalAmount || JSON.stringify(existing.channels) !== JSON.stringify(snapshot.channels))) conflicts.push({ kind: 'snapshot', label: `同步修改 ${report.dataAsOf} 日快照`, existing });
     history = overwriteHistoryPoint(history, snapshot);
   }
@@ -124,7 +153,7 @@ export function confirmReportProposal(s: ReportTransactionState, proposal: Repor
   if (proposal.conflicts.some((c) => c.kind === 'snapshot') && !approval.overwriteSnapshot) throw new Error('需要确认日快照更新');
   if (proposal.conflicts.some((c) => c.kind === 'period') && !approval.overwriteReport) throw new Error('需要确认报告周期更新');
   const dates = new Set(proposal.history.map((p) => p.date));
-  const periods = new Set(proposal.reports.map(key));
+  const periods = new Set(proposal.reports.map(proposal.report.automaticSource && proposal.kind === 'generate' ? scheduleReportKey : key));
   if (dates.size !== proposal.history.length || periods.size !== proposal.reports.length) throw new Error('存在重复日期或报告周期，请先修复数据');
   return clone({ history: proposal.history, reports: proposal.reports, report: proposal.report, changed: proposal.changed });
 }

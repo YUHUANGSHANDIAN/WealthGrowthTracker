@@ -69,6 +69,31 @@ class StorageService {
     else for (const { key, value } of entries) await this.adapter.setItem(key, value);
   }
 
+  async verifyReportStorage(): Promise<void> {
+    if (this.writesPaused) throw new StorageWriteError('存储正在迁移');
+    if (this.adapter instanceof DesktopFileStorageAdapter) await this.adapter.assertCurrentDisk();
+  }
+
+  async commitReportBatch(entries: ReadonlyArray<{ key: string; value: string }>, guard: () => void): Promise<void> {
+    if (this.writesPaused) throw new StorageWriteError('存储正在迁移，自动补报已延后');
+    guard();
+    if (this.adapter instanceof DesktopFileStorageAdapter) {
+      return this.adapter.commitReportBatch(entries, guard);
+    }
+    if (!(this.adapter instanceof BrowserStorageAdapter)) throw new StorageWriteError('当前存储不支持原子补报');
+    // IndexedDB checks the observed revision and retains the previous version in one transaction.
+    await this.adapter.setItems(entries);
+  }
+
+  /** Non-financial, per-device scheduling state. A skip never rewrites the ledger or a backup. */
+  readSchedule(ledgerId: string): string | null {
+    return window.localStorage.getItem('wgt.report-schedule.v1.' + ledgerId);
+  }
+
+  writeSchedule(ledgerId: string, state: string): void {
+    window.localStorage.setItem('wgt.report-schedule.v1.' + ledgerId, state);
+  }
+
   async remove(key: string): Promise<void> {
     if (this.writesPaused) throw new Error('存储正在迁移，暂时不能写入');
     await this.adapter.removeItem(key);

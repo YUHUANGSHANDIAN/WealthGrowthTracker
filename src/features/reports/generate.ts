@@ -1,4 +1,5 @@
 import type {
+  AutomaticReportSource,
   Channel,
   FinancialReport,
   HistoryPoint,
@@ -84,13 +85,15 @@ export function generateReport(
   referenceDate: string,
   currentChannels: Channel[] = [],
   now: string = todayString(),
+  automatic?: { source: AutomaticReportSource; point: HistoryPoint; generatedAt: string },
 ): FinancialReport {
   const { startDate, endDate } = periodRange(reportType, referenceDate);
-  const isCurrentPeriod = startDate <= now && now <= endDate;
+  const isCurrentPeriod = !automatic && startDate <= now && now <= endDate;
   if (startDate > now) throw new Error('未来周期尚未发生，不能生成财务报告');
 
-  const endPoint = latestPointAtOrBefore(history, endDate);
-  const startPoint = latestPointAtOrBefore(history, addDays(startDate, -1));
+  const endPoint = automatic?.point ?? latestPointAtOrBefore(history, endDate);
+  const carried = automatic?.source.kind === 'carry-forward';
+  const startPoint = carried ? null : latestPointAtOrBefore(history, addDays(startDate, -1));
 
   if (!isCurrentPeriod && (!endPoint || !Number.isFinite(endPoint.totalAmount))) {
     throw new Error('缺少有效期末历史快照，无法生成报告');
@@ -132,7 +135,7 @@ export function generateReport(
 
   const level = getLevelByAmount(total);
   const d = parseDateString(referenceDate);
-  const nowIso = new Date().toISOString();
+  const nowIso = automatic?.generatedAt ?? new Date().toISOString();
   const iso = isoWeekOfYear(referenceDate);
 
   const base = {
@@ -161,7 +164,8 @@ export function generateReport(
     updatedAt: nowIso,
     sourceVersion: APP_VERSION,
     ...(isCurrentPeriod ? { dataAsOf: now } : endPoint ? { dataAsOf: endPoint.date } : {}),
-    generationSource: 'normal' as const,
+    generationSource: automatic ? 'historical-backfill' as const : 'normal' as const,
+    ...(automatic ? { automaticSource: automatic.source, integrityStatus: 'reconstructed' as const } : {}),
     ...(endChannels ? { channels: endChannels } : {}),
     ...(channelSnapshotMissing ? { channelSnapshotMissing: true } : {}),
   };
@@ -173,9 +177,7 @@ export function generateReport(
         ...base,
         weeklyChange: change,
         weeklyChangePercentage: changePercentage,
-        weeklyMax: max,
-        weeklyMin: min,
-        weeklyAvg: avg,
+        ...(!carried ? { weeklyMax: max, weeklyMin: min, weeklyAvg: avg } : {}),
         weekNumber: iso.week,
         isoWeek: iso.week,
         isoWeekYear: iso.year,
@@ -186,9 +188,7 @@ export function generateReport(
         ...base,
         monthlyChange: change,
         monthlyChangePercentage: changePercentage,
-        monthlyMax: max,
-        monthlyMin: min,
-        monthlyAvg: avg,
+        ...(!carried ? { monthlyMax: max, monthlyMin: min, monthlyAvg: avg } : {}),
         monthNumber: d.getMonth() + 1,
       };
       break;
@@ -197,9 +197,7 @@ export function generateReport(
         ...base,
         yearlyChange: change,
         yearlyChangePercentage: changePercentage,
-        yearlyMax: max,
-        yearlyMin: min,
-        yearlyAvg: avg,
+        ...(automatic?.source.kind !== 'year-reports' ? { yearlyMax: max, yearlyMin: min, yearlyAvg: avg } : {}),
       };
       break;
   }
@@ -221,6 +219,7 @@ export function toggleReportArchive(report: FinancialReport, note?: string): Fin
 
 /** 报告摘要文案。 */
 export function reportSummary(report: FinancialReport): string {
+  if (report.automaticSource?.kind === 'carry-forward') return '沿用上期数据，本期变化未知。';
   if (report.baselineStatus === 'unknown' || report.previousTotalAmount === undefined) {
     return `本期总资产 ${report.totalAmount.toFixed(2)} 元；缺少期初历史快照，无法计算本期变化。`;
   }

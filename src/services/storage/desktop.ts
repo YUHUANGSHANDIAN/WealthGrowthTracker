@@ -29,11 +29,12 @@ function backupSortKey(name: string): string {
 }
 
 /** 原子写入：先写临时文件，再 rename 覆盖，降低断电/崩溃造成 JSON 损坏的风险。 */
-async function atomicWrite(fs: FileSystem, relPath: string, content: string): Promise<void> {
+async function atomicWrite(fs: FileSystem, relPath: string, content: string, beforeReplace?: () => Promise<void>): Promise<void> {
   const dir = relPath.split('/').slice(0, -1).join('/');
   if (dir) await fs.mkdir(dir);
   const tmp = `${relPath}.${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}.tmp`;
   await fs.writeTextFile(tmp, content);
+  if (beforeReplace) await beforeReplace();
   await fs.rename(tmp, relPath);
 }
 
@@ -182,6 +183,20 @@ export class DesktopDataManager {
     await this.fs.mkdir(REPORTS_DIR);
     await atomicWrite(this.fs, `${REPORTS_DIR}/index.json`, indexJson);
   }
+
+  async missingReportFiles(reports: ReadonlyArray<{ id: string; kind: ReportKind; base: string }>) {
+    const names = new Map<ReportKind, Set<string>>();
+    const missing: string[] = [];
+    for (const { id, kind, base } of reports) {
+      let files = names.get(kind);
+      if (!files) {
+        files = new Set(await this.fs.readDir(`${REPORTS_DIR}/${kind}`));
+        names.set(kind, files);
+      }
+      if (!files.has(base + '.json') || !files.has(base + '.html')) missing.push(id);
+    }
+    return { missing, indexMissing: !(await this.fs.exists(REPORTS_DIR + '/index.json')) };
+  }
 }
 
 /**
@@ -197,6 +212,7 @@ export class DesktopFileStorageAdapter implements StorageAdapter {
   private writeQueue: Promise<void> = Promise.resolve();
   private persistedPayload: string | null = null;
   private writePaused = false;
+  private reportWrite: Promise<void> | null = null;
   private lastAutoBackupDate = '';
   private envelopeMetadata: Record<string, unknown> = {};
   private storageRevision = 0;
@@ -283,6 +299,7 @@ export class DesktopFileStorageAdapter implements StorageAdapter {
 
   async setItem(key: string, value: string): Promise<void> {
     await this.ensureInit();
+    while (this.reportWrite) await this.reportWrite;
     if (this.writePaused) throw new StorageWriteError('数据目录正在迁移，暂时不能写入');
     this.cache[key] = value;
     this.scheduleFlush();
@@ -290,6 +307,7 @@ export class DesktopFileStorageAdapter implements StorageAdapter {
 
   async setItems(entries: ReadonlyArray<{ key: string; value: string }>): Promise<void> {
     await this.ensureInit();
+    while (this.reportWrite) await this.reportWrite;
     if (this.writePaused) throw new StorageWriteError('数据目录正在迁移，暂时不能写入');
     const next = { ...this.cache };
     for (const { key, value } of entries) next[key] = value;
@@ -299,8 +317,83 @@ export class DesktopFileStorageAdapter implements StorageAdapter {
     await this.flush();
   }
 
+  async assertCurrentDisk(): Promise<void> {
+    await this.ensureInit();
+    if (this.writePaused) throw new StorageWriteError('存储已暂停');
+    if (this.persistedPayload === null) {
+      if (!await this.fs.exists(STATE_PATH)) return;
+    } else {
+      const disk = parseStorageState(await this.fs.readTextFile(STATE_PATH), '主数据文件');
+      if (disk.revision === this.storageRevision && JSON.stringify(disk.payload) === this.persistedPayload) return;
+    }
+    throw new StorageRecoveryError('invalid-state', '磁盘账本已变化，请重新加载后检查');
+  }
+
+  /** A scheduled write must never put a failed candidate in the ordinary debounced cache. */
+  async commitReportBatch(entries: ReadonlyArray<{ key: string; value: string }>, guard: () => void): Promise<void> {
+    await this.ensureInit();
+    const write = this.writeQueue.then(async () => {
+      const assertCurrent = async () => {
+        await this.assertCurrentDisk();
+        if (this.legacyNeedsBackup || this.persistedPayload === null || JSON.stringify(this.cache) !== this.persistedPayload) {
+          throw new StorageWriteError('账本已变化，请重新加载后检查');
+        }
+        guard();
+      };
+      await assertCurrent();
+      if (!(await this.manager.backupNow(true))) throw new StorageWriteError('操作前备份不可用');
+      const next = { ...this.cache };
+      for (const { key, value } of entries) next[key] = value;
+      const revision = this.storageRevision + 1;
+      const snapshot = this.serialize(next, revision);
+      let attempted = false;
+      try {
+        await atomicWrite(this.fs, STATE_PATH, snapshot, async () => {
+          await assertCurrent();
+          attempted = true;
+        });
+      } catch (error) {
+        if (!attempted) throw error;
+        // A failed rename acknowledgement can still mean the replacement succeeded.
+      }
+      try {
+        const actual = await this.fs.readTextFile(STATE_PATH);
+        if (actual !== snapshot) {
+          const disk = parseStorageState(actual, '主数据文件');
+          if (disk.revision === this.storageRevision && JSON.stringify(disk.payload) === this.persistedPayload) {
+            throw new StorageWriteError('自动报告未写入，可稍后重试');
+          }
+          throw new Error('自动报告保存结果不明');
+        }
+      } catch (error) {
+        if (error instanceof StorageWriteError) throw error;
+        this.writePaused = true;
+        throw new StorageRecoveryError('unavailable', '报告保存结果无法核实，请重新加载账本核对', error);
+      }
+      this.storageRevision = revision;
+      this.cache = next;
+      this.persistedPayload = JSON.stringify(next);
+    });
+    this.writeQueue = write.catch(() => {});
+    // Do not let a concurrent unload or a deferred editor capture the pre-insert cache.
+    const barrier = this.writeQueue;
+    this.reportWrite = barrier;
+    try { await write; } finally {
+      if (this.reportWrite === barrier) this.reportWrite = null;
+    }
+  }
+
+  private serialize(payload: Record<string, string>, revision: number): string {
+    if (!Number.isSafeInteger(revision)) throw new StorageWriteError('存储修订号已达上限');
+    return JSON.stringify({
+      ...this.envelopeMetadata, storageSchemaVersion: 1, appVersion: APP_VERSION,
+      revision, updatedAt: new Date().toISOString(), payload,
+    }, null, 2);
+  }
+
   async removeItem(key: string): Promise<void> {
     await this.ensureInit();
+    while (this.reportWrite) await this.reportWrite;
     if (this.writePaused) throw new StorageWriteError('数据目录正在迁移，暂时不能写入');
     delete this.cache[key];
     this.scheduleFlush();
@@ -324,10 +417,12 @@ export class DesktopFileStorageAdapter implements StorageAdapter {
       this.flushTimer = null;
     }
     await this.ensureInit();
+    while (this.reportWrite) await this.reportWrite;
     if (this.writePaused) throw new StorageWriteError('数据目录正在迁移，无法刷新');
     // Capture now; queued writers must not observe later cache mutations.
     const payload = JSON.stringify(this.cache);
     const write = this.writeQueue.then(async () => {
+      if (this.writePaused) throw new StorageWriteError('存储已暂停');
       if (payload === this.persistedPayload && !this.legacyNeedsBackup) {
         await this.autoBackupIfDue();
         return;
@@ -338,15 +433,8 @@ export class DesktopFileStorageAdapter implements StorageAdapter {
         this.legacyNeedsBackup = false;
       }
       const revision = this.storageRevision + 1;
-      const snapshot = JSON.stringify({
-        ...this.envelopeMetadata,
-        storageSchemaVersion: 1,
-        appVersion: APP_VERSION,
-        revision,
-        updatedAt: new Date().toISOString(),
-        payload: JSON.parse(payload),
-      }, null, 2);
-      await atomicWrite(this.fs, STATE_PATH, snapshot);
+      const snapshot = this.serialize(JSON.parse(payload), revision);
+      await atomicWrite(this.fs, STATE_PATH, snapshot, () => this.assertCurrentDisk());
       this.storageRevision = revision;
       this.persistedPayload = payload;
       await this.autoBackupIfDue();

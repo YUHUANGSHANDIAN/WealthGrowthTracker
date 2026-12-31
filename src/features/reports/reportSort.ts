@@ -71,9 +71,9 @@ export function reportFieldValue(report: FinancialReport, field: ReportSortField
     case 'totalAmount':
       return Number.isFinite(report.totalAmount) ? report.totalAmount : null;
     case 'changeAmount':
-      return Number.isFinite(report.changeAmount) ? report.changeAmount : null;
+      return report.baselineStatus !== 'unknown' && Number.isFinite(report.changeAmount) ? report.changeAmount : null;
     case 'changePercentage':
-      return Number.isFinite(report.changePercentage) ? report.changePercentage : null;
+      return report.baselineStatus !== 'unknown' && report.previousTotalAmount !== 0 && Number.isFinite(report.changePercentage) ? report.changePercentage : null;
     case 'periodMax':
       return extremaOf(report).max ?? null;
     case 'periodMin':

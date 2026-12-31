@@ -47,6 +47,8 @@ export interface HistoryPoint {
   eventNoteUpdatedAt?: string;
   /** 记录来源（v1.6）：区分 live-snapshot / manual / weekly-report / import / 旧版导入 / OCR 修复等。 */
   source?: HistorySource;
+  /** An estimated breakdown does not invalidate an independently recorded total. */
+  compositionSource?: 'observed' | 'estimated';
   /** 最近更新时间（ISO）。 */
   updatedAt?: string;
 }
@@ -130,6 +132,24 @@ export interface ReportVerificationEvidence {
   facts: string;
   baselineDate?: string;
   endDate: string;
+}
+
+export interface ReportSourceReference {
+  id: string;
+  revision: number;
+  periodKey: string;
+}
+
+/** The original observation, the scheduled run, and the actual generation are distinct. */
+export interface AutomaticReportSource {
+  kind: 'history' | 'saved-channels' | 'carry-forward' | 'year-reports';
+  composition: 'observed' | 'estimated' | 'missing' | 'reported';
+  dueAt: string;
+  observedAt?: string;
+  baselineDate?: string;
+  direct?: ReportSourceReference;
+  original?: ReportSourceReference;
+  contributors?: ReportSourceReference[];
 }
 
 export interface ReportPeriodDateProvenance {
@@ -273,6 +293,7 @@ export interface FinancialReport {
   periodDateProvenance?: ReportPeriodDateProvenance;
   /** 报告生成来源（区分正常生成 / 旧版文本导入 / 旧版图片导入 / 历史补月报）。 */
   generationSource?: ReportGenerationSource;
+  automaticSource?: AutomaticReportSource;
   /** 资产构成警告（如旧版未保存父子映射，仅能显示扁平结构）。 */
   compositionWarnings?: string[];
 

@@ -3,7 +3,8 @@ import { Badge, Button, Card } from '../../components/ui/primitives';
 import { TextField } from '../../components/ui/form';
 import { indexHistoryObservations } from '../../domain/analysis/assetTrends';
 import { projectReportEvidence } from '../reports/normalize';
-import { reportDates } from '../reports/reportDates';
+import { reportDates, reportSourceLabel } from '../reports/reportDates';
+import { estimatedComposition } from '../reports/evidence';
 import { useAppStore } from '../../store/appStore';
 import { useNavigationStore, type Route } from '../../store/navigationStore';
 import { historyCoverage, historySource } from './historyView';
@@ -41,7 +42,7 @@ export function ReviewRecords() {
     const observations: ReviewRow[] = history.map((point, index) => ({
       id: `snapshot:${point.id ?? point.date}:${index}`, type: 'snapshot',
       startDate: point.date, endDate: point.date, title: point.date,
-      source: historySource(point.source).label,
+      source: estimatedComposition(point) && point.channels?.length ? '历史补全 · 渠道估算' : historySource(point.source).label,
       status: conflictingDates.has(point.date) ? '同日冲突' : historyCoverage(point).label,
       route: { tab: 'history', historyDate: point.date },
     }));
@@ -50,7 +51,7 @@ export function ReviewRecords() {
       const projected = projectReportEvidence(report, history);
       return {
         id: `report:${report.id}`, type: report.reportType, startDate: report.startDate, endDate: report.endDate,
-        title: report.title, source: report.generationSource ?? '来源未记录',
+        title: report.title, source: reportSourceLabel(projected) || report.generationSource || '来源未记录',
         status: (periodCounts.get(key) ?? 0) > 1 ? '同周期冲突' : reportDates(projected).integrity,
         route: { tab: 'reports', reportId: report.id, reportMode: 'read' },
       };

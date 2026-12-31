@@ -170,7 +170,7 @@ function inferDataAsOf(report: FinancialReport, history: HistoryPoint[]): string
   const generatedDate = (report.generatedAt ?? report.createdAt ?? report.endDate).slice(0, 10);
   const cutoff = generatedDate < report.endDate ? generatedDate : report.endDate;
   const candidates = history
-    .filter((point) => point.date <= cutoff && matchesReportSnapshot(report, point))
+    .filter((point) => point.date >= report.startDate && point.date <= cutoff && matchesReportSnapshot(report, point))
     .map((point) => point.date);
   const uniqueDates = [...new Set(candidates)];
   if (uniqueDates.length !== 1) return undefined;
@@ -285,7 +285,13 @@ export function normalizeFinancialReport(
     report.topChannels && report.topChannels.length > 0 ? report.topChannels : topChannelsFrom(channelDetails);
 
   // 摘要
-  const summary = report.summary ?? buildSummary({ totalAmount: report.totalAmount, changePercentage: report.changePercentage, wealthLevelName });
+  const summary = report.summary ?? (report.automaticSource?.kind === 'carry-forward'
+    ? '沿用上期数据，本期没有可核实的观测，无法计算变化。'
+    : report.baselineStatus === 'unknown' || report.previousTotalAmount === undefined
+      ? '缺少期初记录，无法计算本期变化。'
+      : report.previousTotalAmount === 0
+        ? '期初为零，无法计算变化率。'
+        : buildSummary({ totalAmount: report.totalAmount, changePercentage: report.changePercentage, wealthLevelName }));
 
   // 生成时间回退到 createdAt（仅在缺失时）
   const generatedAt = report.generatedAt ?? report.createdAt;

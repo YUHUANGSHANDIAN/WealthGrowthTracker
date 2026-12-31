@@ -9,7 +9,42 @@ const date = (value: unknown): value is string => typeof value === 'string' && /
 const instant = (value: unknown): boolean => typeof value === 'string'
   && /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value));
 
+function validateAutomaticSource(report: Record<string, unknown>) {
+  const source = report.automaticSource;
+  if (source === undefined) return;
+  if (!record(source) || !instant(source.dueAt)
+    || typeof source.kind !== 'string' || !['history', 'saved-channels', 'carry-forward', 'year-reports'].includes(source.kind)
+    || typeof source.composition !== 'string' || !['observed', 'estimated', 'reported', 'missing'].includes(source.composition)
+    || (source.observedAt !== undefined && !instant(source.observedAt))
+    || (source.baselineDate !== undefined && (!date(source.baselineDate) || source.baselineDate >= String(report.startDate)))) {
+    throw new Error('自动补报来源无效');
+  }
+  const derived = source.kind === 'carry-forward' || source.kind === 'year-reports';
+  if (source.contributors !== undefined && (source.kind !== 'year-reports' || !Array.isArray(source.contributors))) {
+    throw new Error('年报引用清单无效');
+  }
+  if (derived) {
+    const contributors = Array.isArray(source.contributors) ? source.contributors : [];
+    for (const ref of [source.direct, source.original, ...contributors]) {
+      if (!record(ref) || typeof ref.id !== 'string' || !ref.id || ref.id === report.id
+        || !Number.isSafeInteger(ref.revision) || Number(ref.revision) < 1
+        || typeof ref.periodKey !== 'string' || !/^(weekly:\d{4}-W\d{2}|monthly:\d{4}-\d{2}|yearly:\d{4})$/.test(ref.periodKey)) {
+        throw new Error('自动补报引用无效');
+      }
+    }
+  }
+  if ((source.kind === 'saved-channels' && (!source.observedAt || source.composition !== 'observed'))
+    || (derived && source.composition === 'observed')
+    || (!derived && (source.direct || source.original || source.composition === 'reported'))
+    || (source.kind === 'year-reports' && report.reportType !== 'yearly')
+    || (source.kind === 'carry-forward' && report.reportType === 'yearly')
+    || ((source.kind !== 'history' || source.composition !== 'observed') && report.verificationEvidence !== undefined)) {
+    throw new Error('自动补报来源与核验证据冲突');
+  }
+}
+
 function validateReportProvenance(report: Record<string, unknown>): void {
+  validateAutomaticSource(report);
   const provenance = report.periodDateProvenance;
   if (provenance !== undefined) {
     if (!record(provenance) || provenance.source !== 'user-rule' || !instant(provenance.inferredAt)
@@ -70,6 +105,9 @@ export function validateLedgerShape(ledger: unknown, reports: unknown): void {
     validateChannels(ledger.channels, '资产');
     for (const point of ledger.history) {
       if (!record(point) || !date(point.date) || !amount(point.totalAmount)) throw new Error('历史日期或金额无效');
+      if (point.compositionSource !== undefined && point.compositionSource !== 'observed' && point.compositionSource !== 'estimated') {
+        throw new Error('历史渠道来源无效');
+      }
       if (point.channels !== undefined) {
         validateChannels(point.channels, '历史快照');
       }
