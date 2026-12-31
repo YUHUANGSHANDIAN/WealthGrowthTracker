@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::Manager;
 pub mod ai;
 mod durable;
+mod scheduler;
 
 static NEXT_CONFIG_BACKUP: AtomicU64 = AtomicU64::new(0);
 const DEFAULT_DATA_DIR_NAME: &str = "WealthGrowthTracker";
@@ -31,8 +32,11 @@ fn config_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 
 fn read_storage_config(app: &tauri::AppHandle) -> Result<StorageConfig, String> {
-    let p = config_path(app)?;
-    match fs::read_to_string(&p) {
+    read_storage_config_at(&config_path(app)?)
+}
+
+fn read_storage_config_at(p: &Path) -> Result<StorageConfig, String> {
+    match fs::read_to_string(p) {
         Ok(raw) => {
             let cfg: StorageConfig =
                 serde_json::from_str(&raw).map_err(|e| format!("存储配置损坏：{e}"))?;
@@ -84,21 +88,25 @@ fn base_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
-        let cfg = read_storage_config(app)?;
-        if cfg.data_root_mode == "custom" {
-            if let Some(custom) = cfg.custom_data_root {
-                let trimmed = custom.trim();
-                if !trimmed.is_empty() {
-                    return Ok(PathBuf::from(trimmed));
-                }
+        desktop_base_dir(read_storage_config(app)?)
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn desktop_base_dir(cfg: StorageConfig) -> Result<PathBuf, String> {
+    if cfg.data_root_mode == "custom" {
+        if let Some(custom) = cfg.custom_data_root {
+            let trimmed = custom.trim();
+            if !trimmed.is_empty() {
+                return Ok(PathBuf::from(trimmed));
             }
         }
-        let doc = dirs::document_dir().ok_or("无法获取系统「文档」目录")?;
-        Ok(select_default_data_root(
-            doc.join(DEFAULT_DATA_DIR_NAME),
-            doc.join(LEGACY_DATA_DIR_NAME),
-        ))
     }
+    let doc = dirs::document_dir().ok_or("无法获取系统「文档」目录")?;
+    Ok(select_default_data_root(
+        doc.join(DEFAULT_DATA_DIR_NAME),
+        doc.join(LEGACY_DATA_DIR_NAME),
+    ))
 }
 
 fn select_default_data_root(preferred: PathBuf, legacy: PathBuf) -> PathBuf {
@@ -128,6 +136,9 @@ fn safe_path(app: &tauri::AppHandle, rel: &str) -> Result<PathBuf, String> {
     }
     let root = base_dir(app)?;
     reject_links(&root)?;
+    #[cfg(windows)]
+    app.state::<scheduler::instance::DataRootLease>()
+        .acquire(&root)?;
     let path = root.join(rel);
     reject_links(&path)?;
     Ok(path)
@@ -483,7 +494,14 @@ fn storage_config_write(app: tauri::AppHandle, config: StorageConfig) -> Result<
     }
     let raw = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
     reject_links(&p)?;
-    durable::atomic_replace(&p, raw.as_bytes()).map_err(|e| e.to_string())
+    let save = || durable::atomic_replace(&p, raw.as_bytes()).map_err(|e| e.to_string());
+    #[cfg(windows)]
+    {
+        app.state::<scheduler::instance::DataRootLease>()
+            .switch(&desktop_base_dir(config)?, save)
+    }
+    #[cfg(not(windows))]
+    save()
 }
 
 #[derive(Serialize)]
@@ -913,7 +931,15 @@ fn storage_config_recovery_repair(
     if cfg!(any(target_os = "android", target_os = "ios")) {
         return Err("此恢复入口仅支持桌面存储配置".into());
     }
-    repair_storage_config_at_path(&config_path(&app)?, &root, &candidate, &expected_raw)
+    let repair =
+        || repair_storage_config_at_path(&config_path(&app)?, &root, &candidate, &expected_raw);
+    #[cfg(windows)]
+    {
+        app.state::<scheduler::instance::DataRootLease>()
+            .switch(&recovery_root(&root)?, repair)
+    }
+    #[cfg(not(windows))]
+    repair()
 }
 
 fn repair_storage_config_at_path(
@@ -1239,23 +1265,54 @@ fn open_path(app: tauri::AppHandle, rel_path: String) -> Result<(), String> {
 pub fn run() {
     // 无界面自检：`WealthGrowthTracker.exe --ai-selftest` 会用与 Broker 相同的环境
     // 拉起随包运行时并打印三帧结果，便于在没有 GUI 的情况下定位 AI 运行时问题。
-    if std::env::args().any(|arg| arg == "--ai-selftest-persist") {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let args: Vec<_> = args.iter().map(|arg| arg.to_str().unwrap_or("")).collect();
+    if args == ["--ai-selftest-persist"] {
         println!("{}", ai::run_broker_selftest_persist());
         return;
     }
-    if std::env::args().any(|arg| arg == "--ai-selftest-deepseek") {
+    if args == ["--ai-selftest-deepseek"] {
         println!("{}", ai::run_broker_selftest_deepseek());
         return;
     }
-    if std::env::args().any(|arg| arg == "--ai-selftest") {
+    if args == ["--ai-selftest"] {
         println!("{}", ai::run_broker_selftest());
         return;
     }
-    let plugin_selftest = std::env::args().any(|arg| arg == "--ai-plugin-selftest");
-    tauri::Builder::default()
+    let plugin_selftest = args == ["--ai-plugin-selftest"];
+    let context = tauri::generate_context!();
+    let pending = scheduler::Pending::default();
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let lease = scheduler::instance::DataRootLease::default();
+    #[cfg(windows)]
+    let instance = if plugin_selftest {
+        None
+    } else {
+        let Some(launch) = scheduler::parse_launch(&args) else {
+            eprintln!("不支持的启动参数");
+            return;
+        };
+        match scheduler::begin(context.config(), launch, &pending, &lease) {
+            Ok(Some(owner)) => Some(owner),
+            Ok(None) => return,
+            Err(error) => {
+                eprintln!("无法安全启动应用：{error}");
+                return;
+            }
+        }
+    };
+    #[cfg(windows)]
+    let builder = builder.manage(lease);
+    builder
         .plugin(tauri_plugin_shell::init())
+        .manage(pending)
         .manage(ai::AiBroker::default())
         .setup(move |app| {
+            #[cfg(windows)]
+            if let Some(owner) = instance {
+                owner.listen(app.handle().clone())?;
+            }
             if plugin_selftest {
                 ai::run_plugin_configure_selftest(app.handle());
                 app.handle().exit(0);
@@ -1263,6 +1320,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            scheduler::report_scheduler_status,
+            scheduler::report_scheduler_set_enabled,
+            scheduler::report_scheduler_take_trigger,
+            scheduler::report_scheduler_ready,
             fs_read_text,
             fs_write_text,
             fs_read_binary_base64,
@@ -1298,7 +1359,7 @@ pub fn run() {
             ai::ai_disable_profile,
             ai::ai_remove_profile
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }
 
