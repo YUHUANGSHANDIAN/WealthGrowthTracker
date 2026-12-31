@@ -1,5 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
-import { reportDates, reportDateSummary } from './reportDates';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { SchedulePanel } from './SchedulePanel';
+import { registerReportDraft, scheduleReportKey } from './schedule';
+import { reportDates, reportDateSummary, reportSourceLabel, reportTrend } from './reportDates';
+import { isCarriedReport } from './evidence';
 import { projectReportEvidence } from './normalize';
 import type { ReactNode } from 'react';
 import { useAppStore } from '../../store/appStore';
@@ -58,6 +61,7 @@ type TypeFilter = 'all' | ReportType | 'archived';
 type TimeFilter = 'all' | 'this-year' | 'last-year' | '12m' | 'custom';
 
 export function ReportsPanel() {
+  const ledgerId = useAppStore(s => s.ledgerIdentity.ledgerId);
   const storedReports = useAppStore((s) => s.reports);
   const history = useAppStore((s) => s.history);
   const reports = useMemo(() => storedReports.map((report) => projectReportEvidence(report, history)), [storedReports, history]);
@@ -77,6 +81,11 @@ export function ReportsPanel() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmDelete, setConfirmDelete] = useState<string[] | null>(null);
   const [sortEditorOpen, setSortEditorOpen] = useState(false);
+  useLayoutEffect(() => {
+    // The editor can move its draft into a different period before the autosave runs.
+    if (editFull) return registerReportDraft(ledgerId, editFull.reportType + ':*');
+    if (proposal) return registerReportDraft(ledgerId, scheduleReportKey(proposal.report) ?? proposal.report.reportType + ':*');
+  }, [ledgerId, editFull, proposal]);
   const hidden = useWorkspaceStore(s => s.amountsHidden);
   const navigate = useNavigationStore((s) => s.navigate);
   const routeReportId = useNavigationStore((s) => s.reportId);
@@ -152,7 +161,8 @@ export function ReportsPanel() {
     }
 
     const q = search.trim().toLowerCase();
-    if (q) list = list.filter((r) => r.title.toLowerCase().includes(q));
+    if (q) list = list.filter((r) => [r.title, r.periodKey, reportDateSummary(r), reportDates(r).evidence]
+      .some((text) => text?.toLowerCase().includes(q)));
     return sortReports(list, reportSortSpec);
   }, [reports, typeFilter, timeFilter, customYear, nowYear, today, search, reportSortSpec]);
 
@@ -223,7 +233,7 @@ export function ReportsPanel() {
         eyebrow="周期复盘"
         title="财务报告"
         description="周报、月报与年报按周期唯一归档。阅读、修订与编辑使用同一份真实历史。"
-        context={<><span>{reports.length} 份报告</span><span>·</span><span>屏幕与导出共用口径</span></>}
+        context={<><span>{reports.length} 份报告</span><span>·</span><SchedulePanel key={ledgerId} /></>}
         primaryAction={<Button onClick={generate}>生成 / 更新当前周期</Button>}
         secondaryActions={(['weekly', 'monthly', 'yearly'] as ReportType[]).map((type) => (
           <Button key={type} size="sm" variant={reportType === type ? 'primary' : 'outline'} onClick={() => setReportType(type)}>
@@ -263,7 +273,7 @@ export function ReportsPanel() {
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="搜索报告标题…"
+          placeholder="搜索标题、周期或来源…"
           className="flex-1 min-w-[140px] px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
           aria-label="搜索报告"
         />
@@ -515,11 +525,13 @@ function ReportRow({ report, selected, onToggle, onOpen, onArchive, onDelete }: 
             <span className="text-slate-500 tabular text-xs">{report.startDate} ~ {report.endDate}</span>
             <span className="font-semibold text-slate-800 tabular">{formatCNY(report.totalAmount)}</span>
             <span className={`tabular text-xs font-medium ${positive ? 'text-emerald-600' : 'text-red-600'}`}>
-              {positive ? '▲' : '▼'} {Math.abs(report.changePercentage).toFixed(1)}%
+              {report.baselineStatus === 'unknown' || !report.previousTotalAmount || isCarriedReport(report)
+                ? '变化率未知' : `${positive ? '▲' : '▼'} ${Math.abs(report.changePercentage).toFixed(1)}%`}
             </span>
             {report.wealthLevelName && <span className="text-xs text-slate-400">{report.wealthLevelName}</span>}
             <span className="text-xs text-slate-300">{rev}</span>
           </div>
+          {reportSourceLabel(report) && <p className="mt-1 text-xs text-slate-500">{reportDateSummary(report)}</p>}
         </button>
         <div className="flex flex-col gap-1 shrink-0">
           <button className="text-xs text-slate-500 hover:text-blue-600" onClick={onArchive}>
@@ -563,6 +575,8 @@ function ReportDetailModal({
   const [shareOpen, setShareOpen] = useState(false);
   const navigate = useNavigationStore((s) => s.navigate);
   const positive = report.changeAmount >= 0;
+  const carried = isCarriedReport(report);
+  const unknown = carried || report.baselineStatus === 'unknown' || report.previousTotalAmount === undefined;
   const level = getLevelByAmount(report.totalAmount);
   useEffect(() => {
     if (mode !== 'revisions') return;
@@ -577,17 +591,13 @@ function ReportDetailModal({
   const avg = report.reportType === 'weekly' ? report.weeklyAvg : report.reportType === 'monthly' ? report.monthlyAvg : report.yearlyAvg;
 
   // 周期趋势（仅真实历史点，不虚构平滑数据）
-  const trend = useMemo(() => {
-    const inPeriod = history.filter((p) => p.date >= report.startDate && p.date <= report.endDate).sort((a, b) => (a.date < b.date ? -1 : 1));
-    return inPeriod.map((p) => ({ date: p.date, value: p.totalAmount }));
-  }, [history, report.startDate, report.endDate]);
+  const trend = useMemo(() => reportTrend(report, history), [report, history]);
 
   // 历史比较：上一周期报告
   const prevReport = useMemo(() => {
-    const sameType = reports.filter((r) => r.reportType === report.reportType && r.periodKey !== report.periodKey);
-    sameType.sort((a, b) => (a.periodKey! < b.periodKey! ? -1 : 1));
-    const idx = sameType.findIndex((r) => (r.periodKey ?? '') > (report.periodKey ?? ''));
-    return idx > 0 ? sameType[idx - 1] : sameType.length ? sameType[sameType.length - 1] : null;
+    if (isCarriedReport(report)) return null;
+    return reports.filter((r) => r.reportType === report.reportType && r.endDate < report.startDate && !isCarriedReport(r))
+      .sort((a, b) => b.endDate.localeCompare(a.endDate))[0] ?? null;
   }, [reports, report]);
 
   const items = report.channelDetails.map((c) => ({
@@ -623,21 +633,27 @@ function ReportDetailModal({
         <section>
           <SectionTitle>概览</SectionTitle>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <Stat label="期末总资产" value={formatCNY(report.totalAmount)} />
-            <Stat label="期初总资产" value={report.baselineStatus === 'unknown' || report.previousTotalAmount === undefined ? '未知' : formatCNY(report.previousTotalAmount)} />
-            <Stat label="本期变化" value={report.baselineStatus === 'unknown' || report.previousTotalAmount === undefined ? '—' : `${positive ? '+' : ''}${formatCNY(report.changeAmount)}`} tone={positive ? 'up' : 'down'} />
-            <Stat label="变化率" value={report.baselineStatus === 'unknown' || report.previousTotalAmount === undefined ? '—' : `${positive ? '+' : ''}${report.changePercentage.toFixed(1)}%`} tone={positive ? 'up' : 'down'} />
+            <Stat label={carried ? '沿用总资产' : '期末总资产'} value={formatCNY(report.totalAmount)} />
+            <Stat label="期初总资产" value={unknown ? '未知' : formatCNY(report.previousTotalAmount!)} />
+            <Stat label="本期变化" value={unknown ? '—' : `${positive ? '+' : ''}${formatCNY(report.changeAmount)}`} tone={positive ? 'up' : 'down'} />
+            <Stat label="变化率" value={unknown || !report.previousTotalAmount ? '—' : `${positive ? '+' : ''}${report.changePercentage.toFixed(1)}%`} tone={positive ? 'up' : 'down'} />
           </div>
           <p className="text-xs text-slate-600 mt-2">{reportDateSummary(report)} · {reportDates(report).evidence}</p>
+          {report.automaticSource?.direct && report.automaticSource.original && (
+            <p className="text-xs text-slate-600 mt-1">
+              直接来源 {report.automaticSource.direct.periodKey} 第 {report.automaticSource.direct.revision} 版
+              {' · '}原始来源 {report.automaticSource.original.periodKey} 第 {report.automaticSource.original.revision} 版
+            </p>
+          )}
         </section>
 
         {/* 周期统计 */}
         <section>
           <SectionTitle>周期统计</SectionTitle>
           <div className="grid grid-cols-3 gap-3">
-            <Stat label="期间最高" value={max !== undefined ? formatCNY(max) : '—'} />
-            <Stat label="期间最低" value={min !== undefined ? formatCNY(min) : '—'} />
-            <Stat label="期间平均" value={avg !== undefined ? formatCNY(avg) : '—'} />
+            <Stat label="期间最高" value={!carried && max !== undefined ? formatCNY(max) : '—'} />
+            <Stat label="期间最低" value={!carried && min !== undefined ? formatCNY(min) : '—'} />
+            <Stat label="期间平均" value={!carried && avg !== undefined ? formatCNY(avg) : '—'} />
           </div>
         </section>
 
@@ -707,7 +723,7 @@ function ReportDetailModal({
               {report.historyPointsCount !== undefined && (
                 <span className="text-slate-400"> · 历史记录点 {report.historyPointsCount} 个</span>
               )}
-              {report.generationSource && report.generationSource !== 'normal' && (
+              {!report.automaticSource && report.generationSource && report.generationSource !== 'normal' && (
                 <span className="text-slate-400"> · 来源：{GENERATION_SOURCE_LABEL[report.generationSource]}</span>
               )}
               {report.channelSnapshotMissing ? ' · 缺少渠道快照' : ''}
