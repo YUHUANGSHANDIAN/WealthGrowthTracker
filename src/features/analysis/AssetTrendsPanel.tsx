@@ -23,6 +23,9 @@ import {
 import { projectMonthlyPlanningClassification } from '../../domain/assets/classification';
 import { SavedViewBar } from '../../components/ui/workspace';
 import { CHANNEL_TERMS } from '../../constants/channelTerms';
+import { estimatedComposition, isCarriedReport } from '../reports/evidence';
+import { reportDateSummary } from '../reports/reportDates';
+import { projectReportEvidence } from '../reports/normalize';
 
 const RANGES = [
   { value: '30', label: '30天' },
@@ -161,6 +164,7 @@ export function AssetTrendsPanel() {
   const trendPoints = trend?.points ?? [];
   const chartPoints = downsamplePreservingExtremes(trendPoints);
   const inferred = reports.flatMap((report) => {
+    if (isCarriedReport(report)) return [];
     const date = report.periodDateProvenance?.anchorDate;
     return date && (!startDate || date >= startDate) && date <= endDate && Number.isFinite(report.totalAmount)
       ? [{ id: report.id, date, value: report.totalAmount, label: `${report.title} · 修订 ${report.revision ?? 1} · 周期推断` }]
@@ -186,6 +190,10 @@ export function AssetTrendsPanel() {
     ...inferredSeries,
   ];
   const observations = useMemo(() => indexHistoryObservations(history), [history]);
+  const estimatedDates = observations.points.filter((point) => estimatedComposition(point) && point.channels?.length
+    && (!startDate || point.date >= startDate) && point.date <= endDate).map((point) => point.date);
+  const reportSummaries = useMemo(() => new Map(reports.map((report) =>
+    [report.id, reportDateSummary(projectReportEvidence(report, history))])), [reports, history]);
   const selectedRaw = selectedDate ? observations.points.find((point) => point.date === selectedDate) : undefined;
   const selectedConflict = trend?.conflicts.find((item) => item.date === selectedDate);
   const selectedDelta = selectedDate ? pointDelta(trendPoints, selectedDate) : null;
@@ -439,6 +447,9 @@ export function AssetTrendsPanel() {
         </>
       )}
 
+      {estimatedDates.length > 0 && (
+        <p className="text-xs text-amber-700">以下日期保留原始总额，渠道构成为估算，不能用作独立核验依据。{estimatedDates.join('、')}</p>
+      )}
       {view === 'composition' && composition && (
         <Card className="p-4">
           <div className="mb-3 flex flex-wrap items-end gap-2">
@@ -542,7 +553,7 @@ export function AssetTrendsPanel() {
               {explanation.reports.map((report) => (
                 <button key={report.id} type="button" className="rounded-lg border border-slate-200 p-3 text-left text-sm hover:bg-slate-50" onClick={() => navigate({ tab: 'reports', reportId: report.id })}>
                   <span className="block font-medium">{report.title}</span>
-                  <span className="text-xs text-slate-500">报告截至 {report.endDate}</span>
+                  <span className="text-xs text-slate-500">周期结束 {report.endDate} · {reportSummaries.get(report.id)}</span>
                 </button>
               ))}
               {explanation.financeTasks.map((task) => (

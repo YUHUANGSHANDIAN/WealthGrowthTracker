@@ -2,6 +2,7 @@ import type { FinancialReport } from '../../types';
 import { formatCNY } from '../../utils/money';
 import { CHANNEL_TERMS } from '../../constants/channelTerms';
 import { reportDates, reportDateSummary } from './reportDates';
+import { isCarriedReport } from './evidence';
 
 /** 报告文件基础名（ASCII，便于 CI / 文件系统），如 2026-W40-weekly-report。 */
 export function reportFileBase(report: FinancialReport): string {
@@ -28,7 +29,8 @@ function esc(s: string): string {
 /** 生成可直接用浏览器打开并打印为 PDF 的自包含 HTML 报告。 */
 export function reportHtml(report: FinancialReport): string {
   const positive = report.changeAmount >= 0;
-  const pct = Math.abs(report.changePercentage);
+  const pct = report.changePercentage;
+  const carried = isCarriedReport(report);
   const comp = report.assetComposition;
 
   // 层级资产构成（父渠道粗体 + 子渠道缩进）；无层级时回退扁平渠道列表。
@@ -81,10 +83,10 @@ td.child{padding-left:26px;color:#475569;font-size:13px}
 <div class="sub">${esc(report.startDate)} ~ ${esc(report.endDate)}${report.wealthLevelName ? ' · 财富等级：' + esc(report.wealthLevelName) : ''}</div>
 <div class="sub">${esc(dateLine)}<br>生成 ${esc(dates.generatedAt)}${dates.updatedAt ? ' · 更新 ' + esc(dates.updatedAt) : ''}</div>
 <div class="grid">
-  <div class="card"><div class="label">期末总资产</div><div class="value">${formatCNY(report.totalAmount)}</div></div>
-  <div class="card"><div class="label">期初总资产</div><div class="value">${report.baselineStatus === 'unknown' || report.previousTotalAmount === undefined ? '未知' : formatCNY(report.previousTotalAmount)}</div></div>
-  <div class="card"><div class="label">本期变化</div><div class="value ${positive ? 'up' : 'down'}">${report.baselineStatus === 'unknown' || report.previousTotalAmount === undefined ? '—' : `${positive ? '+' : ''}${formatCNY(report.changeAmount)}`}</div></div>
-  <div class="card"><div class="label">变化率</div><div class="value ${positive ? 'up' : 'down'}">${report.baselineStatus === 'unknown' || report.previousTotalAmount === undefined ? '—' : `${positive ? '+' : ''}${pct.toFixed(1)}%`}</div></div>
+  <div class="card"><div class="label">${carried ? '沿用总资产' : '期末总资产'}</div><div class="value">${formatCNY(report.totalAmount)}</div></div>
+  <div class="card"><div class="label">期初总资产</div><div class="value">${carried || report.baselineStatus === 'unknown' || report.previousTotalAmount === undefined ? '未知' : formatCNY(report.previousTotalAmount)}</div></div>
+  <div class="card"><div class="label">本期变化</div><div class="value ${positive ? 'up' : 'down'}">${carried || report.baselineStatus === 'unknown' || report.previousTotalAmount === undefined ? '—' : `${positive ? '+' : ''}${formatCNY(report.changeAmount)}`}</div></div>
+  <div class="card"><div class="label">变化率</div><div class="value ${positive ? 'up' : 'down'}">${carried || report.baselineStatus === 'unknown' || !report.previousTotalAmount ? '—' : `${positive ? '+' : ''}${pct.toFixed(1)}%`}</div></div>
 </div>
 <table><thead><tr><th>渠道</th><th>金额</th><th>占总资产</th><th>占父渠道</th></tr></thead><tbody>${rows}</tbody></table>
 ${report.channelSnapshotMissing ? '<p class="note">注：旧版历史记录仅保存总资产，无法还原该日期的渠道构成。</p>' : ''}

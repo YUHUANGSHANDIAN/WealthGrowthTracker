@@ -1,5 +1,7 @@
 import type { FinancialReport } from '../../types';
 import { formatCNY, formatCompactCNY } from '../../utils/money';
+import { isCarriedReport } from './evidence';
+import { reportDateSummary } from './reportDates';
 
 /**
  * 报告分享隐私模式（v1.3）。
@@ -42,7 +44,7 @@ export function privacyAmount(value: number, privacy: ReportPrivacy): string | n
 
 /** 隐私模式下的变化量展示（percentage-only 仅显示百分比，不显示金额）。 */
 export function privacyChange(change: number, changePct: number, privacy: ReportPrivacy): { amount: string | null; pct: string } {
-  const pctText = `${change >= 0 ? '+' : ''}${Math.abs(changePct).toFixed(1)}%`;
+  const pctText = `${changePct >= 0 ? '+' : ''}${changePct.toFixed(1)}%`;
   if (privacy === 'percentage-only') return { amount: null, pct: pctText };
   const amount = privacy === 'hidden' ? '¥••••••' : privacy === 'approximate' ? formatCompactCNY(change) : formatCNY(change);
   const sign = change >= 0 ? '+' : '';
@@ -77,13 +79,15 @@ export function reportSummaryWithPrivacy(report: FinancialReport, privacy: Repor
   const lines = [
     report.title,
     `周期：${report.startDate} ~ ${report.endDate}`,
+    reportDateSummary(report),
   ];
-  if (total != null) lines.push(`期末总资产：${total}`);
-  if (report.previousTotalAmount === undefined || report.baselineStatus === 'unknown') {
+  if (total != null) lines.push(`${isCarriedReport(report) ? '沿用总资产' : '期末总资产'}：${total}`);
+  if (isCarriedReport(report) || report.previousTotalAmount === undefined || report.baselineStatus === 'unknown') {
     lines.push('期初总资产：未知');
-    lines.push('本期变化：无法计算（缺少期初历史快照）');
+    lines.push(isCarriedReport(report) ? '本期无观测，变化未知' : '本期变化：无法计算（缺少期初历史快照）');
   } else {
     if (prev != null) lines.push(`期初总资产：${prev}`);
+    if (report.previousTotalAmount === 0) change.pct = '变化率未知';
     lines.push(`本期变化：${change.amount != null ? `${change.amount}（${change.pct}）` : change.pct}`);
   }
   lines.push(`财富等级：${report.wealthLevelName ?? '—'}`);
